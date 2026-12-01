@@ -82,8 +82,7 @@ function readSettings() {
       provider === "minimax"
         ? env.MINIMAX_API_URL || ""
         : env.DEEPSEEK_BASE_URL || "",
-    apiPath:
-      provider === "minimax" ? "/text/chatcompletion_v2" : "/chat/completions",
+    apiPath: "/chat/completions",
     model:
       provider === "minimax"
         ? env.MINIMAX_MODEL || ""
