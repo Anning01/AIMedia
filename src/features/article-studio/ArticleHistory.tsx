@@ -14,6 +14,8 @@ export function ArticleHistory({ onLoad }: { onLoad?: () => void } = {}) {
         allCount={browser.history.length}
         onSearch={browser.search}
         onClear={browser.clear}
+        source={browser.source}
+        onSourceChange={browser.changeSource}
       />
       <HistoryWorkList
         works={browser.results}

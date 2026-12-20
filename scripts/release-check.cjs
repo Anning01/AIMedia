@@ -11,9 +11,11 @@ const workflow = yaml.load(
     "utf8",
   ),
 );
-assert.equal(pkg.build.publish.provider, "github");
-assert.equal(pkg.build.publish.owner, "Anning01");
-assert.equal(pkg.build.publish.repo, "AIMedia");
+assert.equal(pkg.build.publish.provider, "generic");
+assert.equal(
+  pkg.build.publish.url,
+  "https://gitee.com/gongdnq/ten-thousand-manuscripts-hub/releases/download/latest",
+);
 assert.equal(pkg.build.win.forceCodeSigning, false);
 assert.equal(pkg.build.mac.sign, "./build/mac-sign.cjs");
 assert.equal(pkg.build.mac.notarize, false);

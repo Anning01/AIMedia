@@ -16,7 +16,7 @@ export function MaterialGroups() {
     );
   }
   return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+    <div className="grid min-h-0 min-w-0 flex-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
       <MaterialGroupSidebar />
       <MaterialGroupContent />
     </div>

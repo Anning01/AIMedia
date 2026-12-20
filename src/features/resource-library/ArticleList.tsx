@@ -43,7 +43,7 @@ export function ArticleList({
   if (loading) {
     return (
       <div aria-busy="true" role="status" aria-label="加载中">
-        <ArticleListSkeleton rows={5} withCover={withCover} />
+        <ArticleListSkeleton rows={10} withCover={withCover} />
       </div>
     );
   }

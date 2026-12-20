@@ -12,12 +12,13 @@ export function usePublishBrowser() {
   const [queries, setQueries] = useState({ pending: "", history: "" });
   const [pages, setPages] = useState({ pending: 1, history: 1 });
   const [kind, setKind] = useState("");
+  const [source, setSource] = useState("");
   const [platform, setPlatform] = useState("");
   const [account, setAccount] = useState("");
   const [status, setStatus] = useState("");
   const pending = useMemo(
-    () => filterPending(pendingArticles, queries.pending, kind),
-    [pendingArticles, queries.pending, kind],
+    () => filterPending(pendingArticles, queries.pending, kind, source),
+    [pendingArticles, queries.pending, kind, source],
   );
   const published = useMemo(
     () => filterPublished(history, queries.history, platform, account, status),
@@ -46,6 +47,10 @@ export function usePublishBrowser() {
     setKind(value);
     resetPage();
   };
+  const changeSource = (value: string) => {
+    setSource(value);
+    resetPage();
+  };
   const changePlatform = (value: string) => {
     setPlatform(value);
     setAccount("");
@@ -61,7 +66,10 @@ export function usePublishBrowser() {
   };
   const reset = () => {
     setQueries((previous) => ({ ...previous, [tab]: "" }));
-    if (tab === "pending") setKind("");
+    if (tab === "pending") {
+      setKind("");
+      setSource("");
+    }
     else {
       setPlatform("");
       setAccount("");
@@ -76,6 +84,8 @@ export function usePublishBrowser() {
     search,
     kind,
     changeKind,
+    source,
+    changeSource,
     platform,
     changePlatform,
     account,
@@ -93,7 +103,9 @@ export function usePublishBrowser() {
     reset,
     hasFilters: !!(
       queries[tab].trim() ||
-      (tab === "pending" ? kind : platform || account || status)
+      (tab === "pending"
+        ? kind || source
+        : platform || account || status)
     ),
   };
 }

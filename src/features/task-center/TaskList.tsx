@@ -5,11 +5,8 @@ import { useTaskCenter } from "./useTaskCenter";
 type Props = Pick<
   ReturnType<typeof useTaskCenter>,
   "tasks" | "setCreateOpen" | "columns"
-> & {
-  openCreate?: () => void;
-};
-export function TaskList({ tasks, setCreateOpen, openCreate, columns }: Props) {
-  const handleCreate = openCreate || (() => setCreateOpen(true));
+>;
+export function TaskList({ tasks, setCreateOpen, columns }: Props) {
   return (
     <Card
       title={`托管任务（${tasks.length}）`}
@@ -19,7 +16,7 @@ export function TaskList({ tasks, setCreateOpen, openCreate, columns }: Props) {
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            onClick={handleCreate}
+            onClick={() => setCreateOpen(true)}
           >
             新建任务
           </Button>

@@ -2,6 +2,13 @@
 
 const crypto = require('crypto');
 
+let imageStore = null;
+try {
+  imageStore = require('./images.cjs');
+} catch {
+  /* 非 Electron 环境 */
+}
+
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -278,6 +285,32 @@ function dataUrlToBuffer(dataUrl) {
   return { buf, mime };
 }
 
+async function imageSourceToBuffer(source) {
+  const value = String(source || '').trim();
+  if (/^wgh-image:\/\//i.test(value)) {
+    if (!imageStore) throw new Error('本地图片存储不可用');
+    const { buf, contentType } = await imageStore.readImageBuffer(value);
+    if (!buf.length) throw new Error('本地图片内容为空');
+    return {
+      buf,
+      mime: String(contentType || 'image/jpeg').split('/')[1] || 'jpeg',
+    };
+  }
+  if (/^https?:\/\//i.test(value)) {
+    const response = await fetch(value, {
+      headers: { 'user-agent': UA },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) throw new Error(`下载图片失败 HTTP ${response.status}`);
+    const contentType = response.headers.get('content-type') || 'image/jpeg';
+    return {
+      buf: Buffer.from(await response.arrayBuffer()),
+      mime: contentType.split(';')[0].split('/')[1] || 'jpeg',
+    };
+  }
+  return dataUrlToBuffer(value);
+}
+
 async function xhsFetchJson(label, url, options = {}, cookieStr, site) {
   const uri = new URL(url);
   const method = String(options.method || 'GET').toUpperCase();
@@ -381,7 +414,7 @@ async function uploadXhsImages(cookieStr, images) {
   }
   const uploaded = [];
   for (let i = 0; i < images.length; i += 1) {
-    const { buf, mime } = dataUrlToBuffer(images[i]);
+    const { buf, mime } = await imageSourceToBuffer(images[i]);
     const fileId = fileIds[i];
     if (!fileId) throw new Error('图片上传凭证数量不足');
     const size = imageSize(buf);
@@ -713,4 +746,5 @@ module.exports = {
   extractUrlFromText,
   buildSignedHeaders,
   publishXhsNote,
+  imageSourceToBuffer,
 };

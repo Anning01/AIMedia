@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ResourceImageItem } from "@/utils/resourceApi";
 import { FALLBACK_IMG, thumbUrl } from "./model";
+import { memo } from "react";
 
-export function RemoteImageCard({
+export const RemoteImageCard = memo(function RemoteImageCard({
   image,
   saving,
   onSave,
@@ -59,4 +60,4 @@ export function RemoteImageCard({
       </Button>
     </div>
   );
-}
+});

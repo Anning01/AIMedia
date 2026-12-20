@@ -60,15 +60,15 @@ export function AnimatedTabs({
   children: React.ReactNode;
 }) {
   const reducedMotion = usePrefersReducedMotion();
-  const [previous, setPrevious] = React.useState(value);
-  const [direction, setDirection] = React.useState<TabDirection>(1);
-
-  if (previous !== value) {
-    setPrevious(value);
-    const from = order.indexOf(previous);
+  const previousRef = React.useRef(value);
+  const directionRef = React.useRef<TabDirection>(1);
+  if (previousRef.current !== value) {
+    const from = order.indexOf(previousRef.current);
     const to = order.indexOf(value);
-    setDirection(from >= 0 && to >= 0 && to < from ? -1 : 1);
+    directionRef.current = from >= 0 && to >= 0 && to < from ? -1 : 1;
+    previousRef.current = value;
   }
+  const direction = directionRef.current;
 
   const context = React.useMemo<AnimatedTabsContextValue>(
     () => ({
@@ -82,7 +82,9 @@ export function AnimatedTabs({
 
   return (
     <AnimatedTabsContext.Provider value={context}>
-      <div className={cn("relative", className)}>{children}</div>
+      <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
+        {children}
+      </div>
     </AnimatedTabsContext.Provider>
   );
 }
@@ -96,64 +98,29 @@ export function AnimatedTabsPanel({
   className?: string;
   children: React.ReactNode;
 }) {
-  const { value: activeValue, direction, duration, reducedMotion } =
+  const { value: activeValue, direction } =
     useAnimatedTabsContext("AnimatedTabsPanel");
   const active = activeValue === value;
-  const [visited, setVisited] = React.useState(active);
-  const [present, setPresent] = React.useState(active);
 
-  React.useEffect(() => {
-    if (active) setVisited(true);
-  }, [active]);
-
-  React.useEffect(() => {
-    if (active) {
-      setPresent(true);
-      return;
-    }
-    if (!present) return;
-    if (duration <= 0) {
-      setPresent(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setPresent(false), duration);
-    return () => window.clearTimeout(timer);
-  }, [active, duration, present]);
-
-  // 首次访问前不挂载，避免一次性拉起所有标签的数据与计时器。
-  if (!active && !visited && !present) return null;
-
-  const state: "active" | "leaving" | "hidden" = active
-    ? "active"
-    : present && duration > 0
-      ? "leaving"
-      : "hidden";
+  // 只挂载当前面板，避免隐藏的图片/素材面板持续参与重渲染
+  if (!active) return null;
 
   return (
     <TabsContent
       value={value}
-      forceMount
-      hidden={state === "hidden"}
-      className={cn(
-        "outline-none",
-        state === "leaving" &&
-          "pointer-events-none absolute inset-0 overflow-hidden",
-      )}
+      className="flex min-h-0 flex-1 flex-col outline-none"
     >
       <div
-        data-state={state}
+        data-state="active"
         className={cn(
-          "min-w-0",
-          !reducedMotion &&
-            (state === "active"
-              ? "tab-panel-enter"
-              : state === "leaving" && "tab-panel-leave"),
+          "flex min-h-0 min-w-0 flex-1 flex-col",
+          // 切换不做进入动画，优先保证点击响应
         )}
         style={
           { "--tab-shift": `${direction * 14}px` } as React.CSSProperties
         }
       >
-        {visited || active ? children : null}
+        {children}
       </div>
     </TabsContent>
   );

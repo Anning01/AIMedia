@@ -57,8 +57,10 @@ export function useMaterials() {
   const [editContent, setEditContent] = useState("");
 
   useEffect(() => {
-    const iv = window.setInterval(() => setGroups(listMaterialGroups()), 3000);
-    return () => window.clearInterval(iv);
+    // 不再每 3 秒全量读取 localStorage；只在窗口重新获得焦点时同步
+    const onFocus = () => setGroups(listMaterialGroups());
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   const refresh = () => setGroups(listMaterialGroups());
@@ -79,6 +81,8 @@ export function useMaterials() {
       id: uid("mg"),
       name:
         importName.trim() ||
+        importFileName.replace(/\.[^.]+$/, "").trim() ||
+        importPreview[0]?.title.trim() ||
         `导入素材 · ${new Date().toLocaleDateString("zh-CN")}`,
       source: "txt",
       materials: importPreview.map((p) => ({
@@ -94,56 +98,34 @@ export function useMaterials() {
     setImportOpen(false);
     setImportText("");
     setImportName("");
+    setImportFileName("");
     messageApi.success(`已导入 ${g.materials.length} 篇素材`);
   };
 
   const pickFile = async () => {
-    if (window.wangaohui?.selectTextFile) {
-      try {
-        const r = await window.wangaohui.selectTextFile();
-        if (r.ok && r.content) {
-          setImportText(r.content);
-          setImportFileName(r.name || "");
-        } else if (!r.canceled) {
-          messageApi.error(r.error || "读取文件失败");
-        }
-      } catch (err) {
-        messageApi.error(err instanceof Error ? err.message : "读取文件失败");
+    if (!window.wangaohui?.selectTextFile) {
+      messageApi.error("请通过桌面应用运行后使用文件导入");
+      return;
+    }
+    try {
+      const r = await window.wangaohui.selectTextFile();
+      if (r.ok && r.content) {
+        setImportText(r.content);
+        setImportFileName(r.name || "");
+        const count = parseTxt(r.content, importSep).length;
+        messageApi.success(
+          count > 0
+            ? `已读取 ${r.name || "文件"}，识别到 ${count} 篇素材`
+            : `已读取 ${r.name || "文件"}，但未识别到素材，请检查分隔格式`,
+        );
+      } else if (!r.canceled) {
+        messageApi.error(r.error || "读取文件失败");
       }
-      return;
+    } catch (error) {
+      messageApi.error(
+        error instanceof Error ? error.message : "读取文件失败，请重试",
+      );
     }
-
-    // 网页端或未注入环境使用原生文件选择器兜底
-    if (typeof document !== "undefined") {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = ".txt,.md,text/plain";
-      input.style.display = "none";
-      input.onchange = () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        if (file.size > 5 * 1024 * 1024) {
-          messageApi.error("文件超过 5MB，请拆分后再导入");
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const text = String(e.target?.result || "");
-          setImportText(text);
-          setImportFileName(file.name);
-        };
-        reader.onerror = () => {
-          messageApi.error("读取文件失败");
-        };
-        reader.readAsText(file);
-        input.remove();
-      };
-      document.body.appendChild(input);
-      input.click();
-      return;
-    }
-
-    messageApi.error("请通过桌面应用运行后使用文件导入");
   };
 
   const generateAi = async () => {

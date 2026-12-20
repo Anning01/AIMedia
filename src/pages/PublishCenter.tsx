@@ -3,8 +3,15 @@ import { PublishingWorkspace } from "@/features/publish-center/PublishingWorkspa
 import { PublishDetailsDialog } from "@/features/publish-center/components/PublishDetailsDialog";
 import { usePublishCenter } from "@/features/publish-center/usePublishCenter";
 import { PublishWorkspaceProvider } from "@/features/publish-center/workspace-context";
-export default function PublishCenter({ active = true }: { active?: boolean }) {
-  const state = usePublishCenter({ active });
+import type { ArticleHistoryItem } from "@/data/localStore";
+export default function PublishCenter({
+  active = true,
+  onEditArticle,
+}: {
+  active?: boolean;
+  onEditArticle?: (item: ArticleHistoryItem) => void;
+}) {
+  const state = usePublishCenter({ active, onEditArticle });
   return (
     <PublishWorkspaceProvider value={state}>
       <PublishingWorkspace />

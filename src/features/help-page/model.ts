@@ -41,7 +41,7 @@ export const HELP_QUESTIONS: HelpQuestion[] = [
     id: "publish",
     question: "怎么发布内容？",
     answer:
-      "先在账号中心扫码添加账号，再到内容发布选择作品、平台和账号。公众号只推送草稿箱，正式发布请在公众号后台完成。处理结果可在发布历史查看。",
+      "先在账号中心扫码添加账号，再到内容发布选择作品、平台和账号。发布结果可以在发布历史中查看。",
     target: "publish",
     action: "去内容发布",
   },

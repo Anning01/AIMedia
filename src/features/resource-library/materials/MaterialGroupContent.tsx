@@ -8,8 +8,8 @@ export function MaterialGroupContent() {
   const { active, deleteGroup } = useMaterialsContext();
   if (!active) return null;
   return (
-    <section className="min-w-0">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+    <section className="flex min-h-0 min-w-0 flex-col">
+      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-sm font-semibold text-foreground">
             {active.name}

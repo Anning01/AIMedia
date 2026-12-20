@@ -9,15 +9,18 @@ import { CreationHistoryDialog } from "./CreationHistoryDialog";
 import { GenerationFeedback } from "./GenerationFeedback";
 import { CreationNavigation } from "./CreationNavigation";
 import { CreationStepper, type CreationStep } from "./CreationStepper";
+import type { ArticleHistoryItem } from "@/data/localStore";
 import "./creation.css";
 export function CreationWorkflow({
   incomingArticle,
+  incomingHistory,
 }: {
   incomingArticle?: {
     title: string;
     content: string;
     images?: string[];
   } | null;
+  incomingHistory?: ArticleHistoryItem | null;
 }) {
   const {
     topic,
@@ -53,6 +56,9 @@ export function CreationWorkflow({
   useEffect(() => {
     if (incomingArticle) setStep(0);
   }, [incomingArticle]);
+  useEffect(() => {
+    if (incomingHistory) setStep(1);
+  }, [incomingHistory]);
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;

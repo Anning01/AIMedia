@@ -11,20 +11,36 @@ import { StickerPreviewDialog } from "@/features/article-studio/StickerPreviewDi
 import { TemplatePreviewDialog } from "@/features/article-studio/TemplatePreviewDialog";
 import { useArticleStudio } from "@/features/article-studio/useArticleStudio";
 import { ArticleWorkspaceProvider } from "@/features/article-studio/workspace-context";
+import type { ArticleHistoryItem } from "@/data/localStore";
 export default function ArticleStudio({
+  active = true,
   pendingArticle,
   onConsumePending,
+  pendingEditArticle,
+  onConsumePendingEdit,
 }: {
+  active?: boolean;
   pendingArticle?: { title: string; content: string; images?: string[] } | null;
   onConsumePending?: () => void;
+  pendingEditArticle?: ArticleHistoryItem | null;
+  onConsumePendingEdit?: () => void;
 } = {}) {
-  const workspace = useArticleStudio({ pendingArticle, onConsumePending });
+  const workspace = useArticleStudio({
+    active,
+    pendingArticle,
+    onConsumePending,
+    pendingEditArticle,
+    onConsumePendingEdit,
+  });
   const { contextHolder } = workspace;
   return (
     <ArticleWorkspaceProvider value={workspace}>
       <div>
         {contextHolder}
-        <CreationWorkflow incomingArticle={pendingArticle} />
+        <CreationWorkflow
+          incomingArticle={pendingArticle}
+          incomingHistory={pendingEditArticle}
+        />
 
         <ArticlePreviewDialog />
 

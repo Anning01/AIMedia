@@ -1,4 +1,5 @@
 import { Button, Input } from "@/components/shared/controls";
+import { FilterChips } from "@/components/shared/filter-chips";
 import { MagnifyingGlassIcon, TrashIcon } from "@radix-ui/react-icons";
 export function HistoryFilters({
   query,
@@ -6,12 +7,16 @@ export function HistoryFilters({
   allCount,
   onSearch,
   onClear,
+  source,
+  onSourceChange,
 }: {
   query: string;
   total: number;
   allCount: number;
   onSearch: (value: string) => void;
   onClear: () => void;
+  source: string;
+  onSourceChange: (value: string) => void;
 }) {
   return (
     <div className="history-filters">
@@ -22,6 +27,16 @@ export function HistoryFilters({
         allowClear
         value={query}
         onChange={(e) => onSearch(e.target.value)}
+      />
+      <FilterChips
+        value={source}
+        options={[
+          { value: "studio", label: "创作工坊" },
+          { value: "automation", label: "自动托管" },
+        ]}
+        allLabel="全部来源"
+        onChange={onSourceChange}
+        ariaLabel="作品来源"
       />
       <span className="history-count">
         {query.trim()

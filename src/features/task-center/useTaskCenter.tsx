@@ -1,9 +1,10 @@
-import { saveToDraftOnly } from "@/utils/publishPolicy";
 import { message, Modal, Tag } from "@/components/shared/controls";
 import { Form } from "@/components/shared/task-form";
 import type { TemplateDesign } from "@/data/articleTemplates";
 import { ARTICLE_TEMPLATES } from "@/data/articleTemplates";
-import type { HostTaskItem } from "@/data/localStore";
+import type { HostTaskItem, StoredBlock } from "@/data/localStore";
+import { candidateBlocks, documentText } from "@/features/article-studio/remove-ai-model";
+import type { Block as ArticleBlock } from "@/features/article-studio/model";
 import {
   addConsumed,
   addUsage,
@@ -11,10 +12,12 @@ import {
   listConsumed,
   listHostTasks,
   listMaterialGroups,
+  saveAccount,
+  saveArticleHistoryItem,
   saveHostTasks,
   saveQueueItem,
-  saveWechatSession,
   uid,
+  updateArticleHistoryStatus,
   updateConsumed,
   updateMaterial,
 } from "@/data/localStore";
@@ -22,6 +25,9 @@ import { getPromptSet, isDefaultPromptSet } from "@/data/promptSets";
 import type { StickerCoverTemplate } from "@/data/stickerTemplates";
 import { allCoverTemplates } from "@/data/stickerTemplates";
 import { buildInlineHtml } from "@/utils/articleHtml";
+import { buildSkillInlineHtml } from "@/utils/skillArticleHtml";
+import { pickArticleCover } from "@/utils/libraryImagePicker";
+import { enrichWithSearch } from "@/utils/searchEnrichment";
 import { renderCoverNodeToPng } from "@/utils/renderCoverNode";
 import { fetchArticles, fetchCategories } from "@/utils/resourceApi";
 import {
@@ -34,9 +40,11 @@ import { TaskRowActions } from "./TaskRowActions";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 import {
   buildStickerCards,
+  beijingDateTime,
   escapeHtml,
   firstRunAt,
   insertImages,
+  localizeTaskLog,
   nextDayAt,
   nextPaint,
   nowTime,
@@ -48,9 +56,25 @@ import {
 } from "./model";
 import { isTaskEnabled } from "./task-state";
 
+function normalizeTaskLogs(tasks: HostTaskItem[]): HostTaskItem[] {
+  return tasks.map((task) => ({
+    ...task,
+    log: (task.log || []).map(localizeTaskLog),
+  }));
+}
+
+type PreparedWechatSession = {
+  username: string;
+  nickname?: string;
+  token?: string;
+  cookies: string;
+};
+
 export function useTaskCenter({ active = true }: { active?: boolean }) {
   const [messageApi, contextHolder] = message.useMessage();
-  const [tasks, setTasks] = useState<HostTaskItem[]>(() => listHostTasks());
+  const [tasks, setTasks] = useState<HostTaskItem[]>(() =>
+    normalizeTaskLogs(listHostTasks()),
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<HostTaskItem | null>(null);
   const [logTask, setLogTask] = useState<HostTaskItem | null>(null);
@@ -59,6 +83,7 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
   const runningRef = useRef(false);
 
   const [categories, setCategories] = useState<string[]>([]);
+  const [skillOptions, setSkillOptions] = useState<InstalledSkill[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewTplId, setPreviewTplId] = useState("");
   const [previewAccent, setPreviewAccent] = useState("#2F54EB");
@@ -75,7 +100,12 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
 
   // 页面常驻挂载（display:none），切回自动托管时重新读取账号，避免下拉框为空
   useEffect(() => {
-    if (active) setTick((x) => x + 1);
+    if (active) {
+      setTick((x) => x + 1);
+      void window.wangaohui?.skillsList?.().then((result) => {
+        setSkillOptions(result.skills || []);
+      });
+    }
   }, [active]);
 
   useEffect(() => {
@@ -85,8 +115,9 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
   // 所有任务修改都基于 localStorage 最新数据做读-改-写，
   // 避免旧内存快照覆盖新状态（编辑后不持久化/日志乱序）。
   const persistTasks = (next: HostTaskItem[]) => {
-    saveHostTasks(next);
-    setTasks(next);
+    const normalized = normalizeTaskLogs(next);
+    saveHostTasks(normalized);
+    setTasks(normalized);
   };
 
   useEffect(() => {
@@ -99,6 +130,9 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
         ),
       )
       .catch(() => undefined);
+    void window.wangaohui?.skillsList?.().then((result) => {
+      setSkillOptions(result.skills || []);
+    });
   }, []);
 
   const patchTask = (id: string, patch: Partial<HostTaskItem>) => {
@@ -168,10 +202,43 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
         return;
       }
       const frequency = values.frequency === "once" ? "once" : "daily";
+      const startTime = String(values.startTime || "09:00");
+      const timeMatch = startTime.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+      if (!timeMatch) {
+        messageApi.warning("开始执行时间格式应为 HH:mm，例如 09:00");
+        return;
+      }
+      if (platform === "公众号") {
+        const startMinutes = Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
+        const conflict = listHostTasks().find((task) => {
+          if (
+            task.id === editingTask?.id ||
+            task.platform !== "公众号" ||
+            task.accountId !== account.id ||
+            task.status === "已完成"
+          ) {
+            return false;
+          }
+          const match = String(task.startTime || "").match(
+            /^([01]\d|2[0-3]):([0-5]\d)$/,
+          );
+          if (!match) return false;
+          const existingMinutes =
+            Number(match[1]) * 60 + Number(match[2]);
+          const direct = Math.abs(startMinutes - existingMinutes);
+          return Math.min(direct, 1440 - direct) <= 5;
+        });
+        if (conflict) {
+          messageApi.warning(
+            `同一微信下的公众号任务开始时间需间隔 5 分钟以上；任务「${conflict.name}」已设置为 ${conflict.startTime}`,
+          );
+          return;
+        }
+      }
       const name =
         (values.name as string) ||
         `${account.name} · ${contentType === "sticker" ? "贴图" : "文章"}`;
-      const nextRunAt = firstRunAt(String(values.startTime || "09:00"));
+      const nextRunAt = firstRunAt(startTime);
       if (editingTask) {
         // 用最新存储的任务做基底，避免编辑弹窗打开期间任务执行过而丢失状态
         const current =
@@ -184,6 +251,23 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
           wechatUsername: wechatUsername || undefined,
           contentType,
           promptSetId: String(values.promptSetId || ""),
+          useWritingSkill: values.useWritingSkill !== false,
+          writingSkillKey: String(
+            values.writingSkillKey ||
+              skillOptions.find((skill) => skill.type === "writing")?.key ||
+              "",
+          ),
+          layoutMode: values.layoutMode === "fixed" ? "fixed" : "auto",
+          layoutSkillKey: String(
+            values.layoutSkillKey ||
+              skillOptions.find((skill) => skill.type === "layout")?.key ||
+              "",
+          ),
+          removeAi: contentType === "article" && values.removeAi === true,
+          searchEnrich:
+            contentType === "article" &&
+            values.sourceType === "hot" &&
+            values.searchEnrich === true,
           sourceType: values.sourceType as HostTaskItem["sourceType"],
           sourceKey: String(values.sourceKey || ""),
           templateId: String(values.templateId || ""),
@@ -192,16 +276,15 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
           imageCount: Number(values.imageCount) || 1,
           perRunCount: Number(values.perRunCount) || 1,
           frequency,
-          startTime: String(values.startTime || "09:00"),
+          startTime,
           intervalMinutes:
             frequency === "daily" ? Number(values.intervalMinutes) || 1440 : 0,
-          publishMode: platform === "公众号" ? "draft" : values.publishMode === "publish" ? "publish" : "draft",
-          removeAi: values.removeAi === true,
+          publishMode: values.publishMode === "publish" ? "publish" : "draft",
           retry: values.retry !== false,
           nextRunAt,
           log: [
             ...current.log,
-            `[${nowTime()}] 任务已编辑，下次执行 ${nextRunAt}`,
+            `[${nowTime()}] 任务已编辑，下次执行 ${beijingDateTime(nextRunAt)}`,
           ],
         };
         persistTasks(
@@ -222,6 +305,23 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
           wechatUsername: wechatUsername || undefined,
           contentType,
           promptSetId: String(values.promptSetId || ""),
+          useWritingSkill: values.useWritingSkill !== false,
+          writingSkillKey: String(
+            values.writingSkillKey ||
+              skillOptions.find((skill) => skill.type === "writing")?.key ||
+              "",
+          ),
+          layoutMode: values.layoutMode === "fixed" ? "fixed" : "auto",
+          layoutSkillKey: String(
+            values.layoutSkillKey ||
+              skillOptions.find((skill) => skill.type === "layout")?.key ||
+              "",
+          ),
+          removeAi: contentType === "article" && values.removeAi === true,
+          searchEnrich:
+            contentType === "article" &&
+            values.sourceType === "hot" &&
+            values.searchEnrich === true,
           sourceType: values.sourceType as HostTaskItem["sourceType"],
           sourceKey: String(values.sourceKey || ""),
           templateId: String(values.templateId || ""),
@@ -230,16 +330,17 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
           imageCount: Number(values.imageCount) || 1,
           perRunCount: Number(values.perRunCount) || 1,
           frequency,
-          startTime: String(values.startTime || "09:00"),
+          startTime,
           intervalMinutes:
             frequency === "daily" ? Number(values.intervalMinutes) || 1440 : 0,
-          publishMode: platform === "公众号" ? "draft" : values.publishMode === "publish" ? "publish" : "draft",
-          removeAi: values.removeAi === true,
+          publishMode: values.publishMode === "publish" ? "publish" : "draft",
           retry: values.retry !== false,
           enabled: true,
           status: "运行中",
           nextRunAt,
-          log: [`[${nowTime()}] 任务已创建，下次执行 ${nextRunAt}`],
+          log: [
+            `[${nowTime()}] 任务已创建，下次执行 ${beijingDateTime(nextRunAt)}`,
+          ],
           createdAt: new Date().toISOString(),
         };
         persistTasks([t, ...listHostTasks()]);
@@ -265,6 +366,12 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       wechatUsername: t.wechatUsername || "",
       contentType: t.contentType,
       promptSetId: t.promptSetId || "",
+      useWritingSkill: t.useWritingSkill !== false,
+      writingSkillKey: t.writingSkillKey || "",
+      layoutMode: t.layoutMode === "fixed" ? "fixed" : "auto",
+      layoutSkillKey: t.layoutSkillKey || "",
+      removeAi: t.contentType === "article" && t.removeAi === true,
+      searchEnrich: t.searchEnrich === true,
       sourceType: t.sourceType,
       sourceKey: t.sourceKey,
       templateId: t.templateId,
@@ -275,16 +382,9 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       frequency: t.frequency,
       startTime: t.startTime,
       intervalMinutes: t.intervalMinutes || 1440,
-      publishMode: saveToDraftOnly(t.platform, t.publishMode) ? "draft" : "publish",
-      removeAi: t.removeAi === true,
+      publishMode: t.publishMode,
       retry: t.retry,
     });
-    setCreateOpen(true);
-  };
-
-  const openCreate = () => {
-    setEditingTask(null);
-    form.resetFields();
     setCreateOpen(true);
   };
 
@@ -355,6 +455,71 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
     }
   };
 
+  const prepareWechatSession = async (
+    t: HostTaskItem,
+  ): Promise<
+    | { ok: true; session: PreparedWechatSession }
+    | { ok: false; error: string }
+  > => {
+    const account = listAccounts().find((a) => a.id === t.accountId);
+    if (!account || !account.authed) {
+      return { ok: false, error: "账号不存在或未认证" };
+    }
+    const username =
+      t.wechatUsername ||
+      account.currentUsername ||
+      (account.wechatAccounts || []).find(
+        (w) => w.kind !== "wxa" && w.enabled !== false,
+      )?.username ||
+      "";
+    if (!username) {
+      return { ok: false, error: "没有可用的目标公众号" };
+    }
+    const refreshed = await window.wangaohui?.wechatRefreshSession({
+      token: account.token,
+      cookie: account.cookie,
+      username,
+      accounts: account.wechatAccounts,
+      currentUsername: account.currentUsername,
+      fingerprint: account.fingerprint,
+    });
+    if (!refreshed?.ok || !refreshed.cookies) {
+      return {
+        ok: false,
+        error: refreshed?.error || "切换目标公众号失败",
+      };
+    }
+    const currentUsername = refreshed.currentUsername || username;
+    const nextWechatAccounts = (account.wechatAccounts || []).map((w) =>
+      w.username === currentUsername
+        ? {
+            ...w,
+            token: refreshed.token || w.token,
+            cookies: refreshed.cookies || w.cookies,
+          }
+        : w,
+    );
+    saveAccount({
+      ...account,
+      cookie: refreshed.cookies,
+      token: refreshed.token || account.token,
+      currentUsername,
+      lastRefresh: refreshed.lastRefresh || new Date().toISOString(),
+      wechatAccounts: nextWechatAccounts,
+    });
+    return {
+      ok: true,
+      session: {
+        username: currentUsername,
+        nickname: nextWechatAccounts.find(
+          (w) => w.username === currentUsername,
+        )?.nickname,
+        token: refreshed.token || account.token,
+        cookies: refreshed.cookies,
+      },
+    };
+  };
+
   const publish = async (
     t: HostTaskItem,
     payload: {
@@ -364,6 +529,7 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       coverImageUrl?: string;
       postType?: "article" | "sticker";
     },
+    preparedWechatSession?: PreparedWechatSession,
   ) => {
     const account = listAccounts().find((a) => a.id === t.accountId);
     if (!account || !account.authed)
@@ -372,10 +538,35 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
     let token = account.token;
     let wechatUsername = "";
     if (t.platform === "公众号") {
-      wechatUsername = t.wechatUsername || "";
-      const target = (account.wechatAccounts || []).find((w) => w.username === wechatUsername);
-      if (!target || target.kind === "wxa" || target.enabled === false)
-        return { ok: false, error: "目标公众号不存在或已停用，请重新配置托管任务" };
+      if (preparedWechatSession) {
+        wechatUsername = preparedWechatSession.username;
+        cookie = preparedWechatSession.cookies;
+        token = preparedWechatSession.token || token;
+      } else {
+        wechatUsername =
+          t.wechatUsername ||
+          account.currentUsername ||
+          (account.wechatAccounts || []).find(
+            (w) => w.kind !== "wxa" && w.enabled !== false,
+          )?.username ||
+          "";
+        const refreshed = await window.wangaohui?.wechatRefreshSession({
+          token,
+          cookie,
+          username: wechatUsername || undefined,
+          accounts: account.wechatAccounts,
+          currentUsername: account.currentUsername,
+          fingerprint: account.fingerprint,
+        });
+        if (!refreshed?.ok || !refreshed.cookies) {
+          return {
+            ok: false as const,
+            error: refreshed?.error || "切换目标公众号失败",
+          };
+        }
+        cookie = refreshed.cookies;
+        token = refreshed.token || token;
+      }
     }
     const r = await window.wangaohui?.platformPublish({
       platform:
@@ -394,10 +585,8 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       postType: payload.postType,
       images: payload.images || [],
       coverImageUrl: payload.coverImageUrl,
-      saveDraftOnly: saveToDraftOnly(t.platform, t.publishMode),
+      saveDraftOnly: t.publishMode === "draft",
       wechatUsername: wechatUsername || undefined,
-      wechatAccounts: account.wechatAccounts,
-      currentUsername: account.currentUsername,
       claimExclusive: account.claimExclusive,
       contentDeclaration: account.contentDeclaration,
       bjhTtv: account.bjhTtv,
@@ -407,13 +596,73 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       xhsContentDeclaration: account.xhsContentDeclaration,
     });
     if (r && r.ok) {
-      if (t.platform === "公众号" && r.cookies) {
-        const latest = listAccounts().find((a) => a.id === account.id);
-        if (latest) saveWechatSession(latest, wechatUsername, r.token, r.cookies, r.currentUsername || wechatUsername);
+      if (t.platform === "公众号") {
+        const nextWechatAccounts = (account.wechatAccounts || []).map((w) =>
+          w.username === wechatUsername
+            ? {
+                ...w,
+                token: r.token || w.token,
+                cookies: r.cookies || w.cookies,
+              }
+            : w,
+        );
+        saveAccount({
+          ...account,
+          cookie: r.cookies || cookie,
+          token: r.token || token,
+          currentUsername: wechatUsername || account.currentUsername,
+          lastRefresh: new Date().toISOString(),
+          wechatAccounts: nextWechatAccounts,
+        });
       }
       return { ok: true as const, cookies: r.cookies, token: r.token };
     }
     return { ok: false as const, error: r?.error || "发布失败" };
+  };
+
+  const autoRemoveAi = async (text: string): Promise<string> => {
+    const api = window.wangaohui;
+    if (!api?.qilingRemoveStart || !api.qilingRemovePoll) {
+      throw new Error("去 AI 服务不可用，请先配置器灵");
+    }
+    const started = await api.qilingRemoveStart({
+      text,
+      allowSplit: true,
+    });
+    if (!started?.ok || !started.job) {
+      throw new Error(started?.error || "去 AI 提交失败");
+    }
+    let job: QilingRemoveJob = started.job;
+    const deadline = Date.now() + 30 * 60 * 1000;
+    let resumes = 0;
+    while (job.state === "running") {
+      if (Date.now() >= deadline) {
+        await api.qilingRemovePause({ id: job.id });
+        throw new Error("去 AI 等待超时，任务号已保留，可在编辑器继续处理");
+      }
+      await sleep(3000);
+      const polled = await api.qilingRemovePoll({ id: job.id });
+      if (!polled?.ok || !polled.job) {
+        throw new Error(polled?.error || "去 AI 结果查询失败");
+      }
+      job = polled.job;
+      if (job.state === "paused" && resumes < 3) {
+        const resumed = await api.qilingRemoveResume({ id: job.id });
+        if (!resumed?.ok || !resumed.job) {
+          throw new Error(resumed?.error || "去 AI 自动继续失败");
+        }
+        job = resumed.job;
+        resumes += 1;
+      }
+    }
+    if (job.state !== "completed" || !job.candidate?.trim()) {
+      throw new Error(job.error || "去 AI 未生成有效候选");
+    }
+    const adopted = await api.qilingRemoveAdopt({ id: job.id });
+    if (!adopted?.ok) {
+      throw new Error(adopted?.error || "去 AI 候选采用状态保存失败");
+    }
+    return job.candidate;
   };
 
   const generateArticleHtml = async (t: HostTaskItem, sourceText: string) => {
@@ -432,8 +681,8 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
         words:800,
         audience: "公众号读者",
         category: "",
-        // 托管任务开启去 AI 味时，正文生成后在主进程里过器灵 remove-ai，失败则整篇不发布。
-        removeAi: t.removeAi === true,
+        useWritingSkill: t.useWritingSkill !== false,
+        writingSkillKey: t.writingSkillKey || "",
       });
       if (!r?.ok || !r.chinese) throw Object.assign(new Error(r?.error || "文章生成失败"),{retryable:r?.retryable});
       return r;
@@ -465,26 +714,68 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
         text: l,
       }));
     }
+    if (t.removeAi) {
+      const source = documentText(blocks as ArticleBlock[]);
+      const candidate = await autoRemoveAi(source);
+      blocks = candidateBlocks(blocks as ArticleBlock[], candidate);
+    }
     const title =
       blocks.find((b) => b.type === "title")?.text?.trim() || "未命名";
-    const images = await pickImages(
-      t.imageSource,
-      t.imageCount,
-      `${title}\n${result.chinese}`,
-    );
-    insertImages(blocks, images);
+    let images: string[] = [];
+    if (t.layoutMode !== "auto") {
+      images = await pickImages(
+        t.imageSource,
+        t.imageCount,
+        `${title}\n${documentText(blocks as ArticleBlock[])}`,
+      );
+      insertImages(blocks, images);
+    }
     const tpl =
       ARTICLE_TEMPLATES.find((x) => x.id === t.templateId) ||
       ARTICLE_TEMPLATES[0];
-    const html = buildInlineHtml(
-      blocks.filter((b) => b.type !== "title") as never[],
-      tpl,
-      t.accent || tpl.accent,
-    );
+    const html =
+      t.layoutMode === "auto"
+        ? buildSkillInlineHtml(blocks).html
+        : buildInlineHtml(
+            blocks.filter((b) => b.type !== "title") as never[],
+            tpl,
+            t.accent || tpl.accent,
+          );
+    const coverImageUrl =
+      t.layoutMode === "auto"
+        ? await pickArticleCover(
+            `${title}\n${documentText(blocks as ArticleBlock[])}`,
+            t.imageSource,
+          )
+        : images[0] || blocks.find((b) => b.type === "image")?.src;
+    if (t.layoutMode === "auto" && !coverImageUrl) {
+      throw new Error(
+        t.imageSource === "library"
+          ? "我的图库中没有可用封面，请先上传图片"
+          : "没有可用封面，请检查我的图库或系统图片素材",
+      );
+    }
+    const historyId = uid("art");
+    saveArticleHistoryItem({
+      id: historyId,
+      title,
+      time: new Date().toISOString(),
+      tag: t.name,
+      source: "automation",
+      taskId: t.id,
+      taskName: t.name,
+      templateId: t.templateId,
+      layoutMode: t.layoutMode,
+      html,
+      coverImageUrl,
+      blocks: blocks as StoredBlock[],
+      status: "待发布",
+    });
     return {
       title,
       html,
-      coverImageUrl: images[0] || blocks.find((b) => b.type === "image")?.src,
+      coverImageUrl,
+      historyId,
     };
   };
 
@@ -595,60 +886,109 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
     const now = new Date();
     const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     // 用最新存储的任务做执行基底，避免旧快照把编辑后的配置/日志覆盖掉
-    const task = listHostTasks().find((x) => x.id === t.id) || t;
+    const fresh = listHostTasks().find((x) => x.id === t.id) || t;
     // 下次执行基准：手动执行从当前时间起算；定时执行取“上次计划时间/当前时间”较新者
     const nextBase = manual
       ? Date.now()
       : Math.max(
-          task.nextRunAt ? new Date(task.nextRunAt).getTime() : Date.now(),
+          fresh.nextRunAt ? new Date(fresh.nextRunAt).getTime() : Date.now(),
           Date.now(),
         );
     const nextInterval = () =>
       new Date(
-        nextBase + Math.max(1, task.intervalMinutes || 60) * 60000,
+        nextBase + Math.max(1, fresh.intervalMinutes || 60) * 60000,
       ).toISOString();
-    const periodKey = task.frequency === "once" ? "once" : localDate;
-    let doneCount = task.periodKey === periodKey ? task.doneCount || 0 : 0;
-    const remaining = Math.max(0, task.perRunCount - doneCount);
+    const periodKey = fresh.frequency === "once" ? "once" : localDate;
+    let doneCount = fresh.periodKey === periodKey ? fresh.doneCount || 0 : 0;
+    const remaining = Math.max(0, fresh.perRunCount - doneCount);
     let current = pushLog(
-      { ...task, status: "执行中" },
-      `开始执行：${task.name}${task.frequency === "once" ? "" : `（今日已完成 ${doneCount}/${task.perRunCount}）`}`,
+      { ...fresh, status: "执行中" },
+      `开始执行：${fresh.name}${fresh.frequency === "once" ? "" : `（今日已完成 ${doneCount}/${fresh.perRunCount}）`}`,
     );
-    patchTask(task.id, current);
+    patchTask(fresh.id, current);
     try {
       if (remaining <= 0) {
         current = pushLog(
           current,
-          task.frequency === "once" ? "任务已完成" : "今日目标已完成，明天再执行",
+          fresh.frequency === "once" ? "任务已完成" : "今日目标已完成，明天再执行",
         );
-        patchTask(task.id, {
-          status: task.frequency === "once" ? "已完成" : "运行中",
-          enabled: task.frequency === "once" ? false : true,
+        patchTask(fresh.id, {
+          status: fresh.frequency === "once" ? "已完成" : "运行中",
+          enabled: fresh.frequency === "once" ? false : true,
           periodKey,
           doneCount,
           nextRunAt:
-            task.frequency === "once" ? task.nextRunAt : nextDayAt(task.startTime),
+            fresh.frequency === "once"
+              ? fresh.nextRunAt
+              : nextDayAt(fresh.startTime),
           log: current.log,
         });
         return;
       }
+      let preparedWechatSession: PreparedWechatSession | undefined;
+      if (fresh.platform === "公众号") {
+        const prepared = await prepareWechatSession(fresh);
+        if (!prepared.ok) {
+          current = pushLog(
+            current,
+            `公众号切换失败，已跳过本次执行（未生成内容）：${prepared.error}`,
+          );
+          patchTask(fresh.id, {
+            status: "运行中",
+            enabled: fresh.enabled,
+            periodKey,
+            doneCount,
+            lastRunAt: new Date().toISOString(),
+            nextRunAt: nextInterval(),
+            log: current.log,
+          });
+          return;
+        }
+        preparedWechatSession = prepared.session;
+        current = pushLog(
+          current,
+          `公众号已切换：${prepared.session.nickname || prepared.session.username}`,
+        );
+      }
       // 每次执行只发布 1 篇：成功数未达每日目标时，按执行间隔继续跑，
       // 达到目标后当天跳过，次日再按开始时间恢复。
-      const items = await pickItems(task, 1);
+      const items = await pickItems(fresh, 1);
       if (!items.length) {
         current = pushLog(current, "素材池为空，本次跳过");
-        patchTask(task.id, {
-          status: task.frequency === "once" ? "已完成" : "运行中",
-          enabled: task.frequency === "once" ? false : true,
+        patchTask(fresh.id, {
+          status: fresh.frequency === "once" ? "已完成" : "运行中",
+          enabled: fresh.frequency === "once" ? false : true,
           periodKey,
           doneCount,
-          nextRunAt: task.frequency === "once" ? task.nextRunAt : nextInterval(),
+          nextRunAt:
+            fresh.frequency === "once" ? fresh.nextRunAt : nextInterval(),
           log: current.log,
         });
         return;
       }
       for (const rawItem of items) {
         const item = { ...rawItem };
+        let generatedHistoryId = "";
+        let articleSource = item.content;
+        if (
+          fresh.contentType === "article" &&
+          fresh.sourceType === "hot" &&
+          fresh.searchEnrich === true
+        ) {
+          const enriched = await enrichWithSearch(item.title);
+          if (enriched.ok) {
+            articleSource = `${item.content}\n\n${enriched.text}`;
+            current = pushLog(
+              current,
+              `已联网补全 ${enriched.count} 条资料${enriched.cached ? "（使用本地缓存）" : ""}`,
+            );
+          } else {
+            current = pushLog(
+              current,
+              `联网补全跳过：${enriched.error}，已使用原始素材`,
+            );
+          }
+        }
         let consId = "";
         try {
           // 发布前先占位：素材标记“使用中”，热点/爆文先写入消费记录，
@@ -659,46 +999,59 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
             consId = uid("cons");
             addConsumed({
               id: consId,
-              taskId: task.id,
-              sourceType: task.sourceType,
+              taskId: fresh.id,
+              sourceType: fresh.sourceType,
               itemKey: item.key,
               status: "done",
               createdAt: new Date().toISOString(),
             });
           }
-          if (task.contentType === "sticker") {
+          if (fresh.contentType === "sticker") {
             const g = await generateStickerImages(
-              task,
+              fresh,
               `${item.title}\n${item.content}`,
             );
-            const p = await publish(task, {
-              title: task.platform === "小红书" ? g.title : "",
+            const p = await publish(fresh, {
+              title: fresh.platform === "小红书" ? g.title : "",
               content: g.content,
               images: g.images,
               postType: "sticker",
-            });
+            }, preparedWechatSession);
             if (!p.ok) throw new Error(p.error);
             current = pushLog(
               current,
-              `贴图已${saveToDraftOnly(task.platform, task.publishMode) ? "存入草稿" : "发布"}：${item.title}`,
+              `贴图已${fresh.publishMode === "draft" ? "存入草稿" : "发布"}：${item.title}`,
             );
             doneCount += 1;
           } else {
             const a = await generateArticleHtml(
-              task,
-              `${item.title}\n${item.content}`,
+              fresh,
+              `${item.title}\n${articleSource}`,
             );
-            if (task.removeAi === true)
-              current = pushLog(current, "正文已去 AI 味，发布处理后的文案");
-            const p = await publish(task, {
+            generatedHistoryId = a.historyId;
+            const p = await publish(fresh, {
               title: a.title,
               content: a.html,
               coverImageUrl: a.coverImageUrl,
-            });
-            if (!p.ok) throw new Error(p.error);
+            }, preparedWechatSession);
+            if (!p.ok) {
+              updateArticleHistoryStatus(
+                a.title,
+                "发布失败",
+                p.error,
+                generatedHistoryId,
+              );
+              throw new Error(p.error);
+            }
             current = pushLog(
               current,
-              `文章已${saveToDraftOnly(task.platform, task.publishMode) ? "存入草稿" : "发布"}：${a.title}`,
+              `文章已${fresh.publishMode === "draft" ? "存入草稿" : "发布"}：${a.title}`,
+            );
+            updateArticleHistoryStatus(
+              a.title,
+              fresh.publishMode === "draft" ? "已存草稿" : "已发布",
+              undefined,
+              generatedHistoryId,
             );
             doneCount += 1;
           }
@@ -708,24 +1061,33 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
               usedAt: new Date().toISOString(),
             });
           }
-          const pubAccount = listAccounts().find((a) => a.id === task.accountId);
-          const pubWechat = task.wechatUsername
+          const pubAccount = listAccounts().find((a) => a.id === fresh.accountId);
+          const pubWechat = fresh.wechatUsername
             ? (pubAccount?.wechatAccounts || []).find(
-                (w) => w.username === task.wechatUsername,
+                (w) => w.username === fresh.wechatUsername,
               )
             : undefined;
           saveQueueItem({
             id: uid("pub"),
-            platform: task.platform,
-            account: pubWechat?.nickname || pubAccount?.name || task.accountId,
+            platform: fresh.platform,
+            account:
+              pubWechat?.nickname || pubAccount?.name || fresh.accountId,
             title: item.title,
-            status: saveToDraftOnly(task.platform, task.publishMode) ? "已存草稿" : "已发布",
+            status: fresh.publishMode === "draft" ? "已存草稿" : "已发布",
             createdAt: new Date().toISOString(),
           });
-          addUsage(task.contentType === "sticker" ? "贴图" : "文章");
+          addUsage(fresh.contentType === "sticker" ? "贴图" : "文章");
           // 每成功一条立即落盘任务状态，避免重启后丢失已完成记录
-          patchTask(task.id, { periodKey, doneCount, log: current.log });
+          patchTask(fresh.id, { periodKey, doneCount, log: current.log });
         } catch (err) {
+          if (generatedHistoryId) {
+            updateArticleHistoryStatus(
+              "",
+              "发布失败",
+              err instanceof Error ? err.message : String(err),
+              generatedHistoryId,
+            );
+          }
           current = pushLog(
             current,
             `素材「${item.title}」执行失败：${err instanceof Error ? err.message : String(err)}`,
@@ -734,35 +1096,35 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
             updateMaterial(
               item.groupId,
               item.materialId,
-              task.retry ? { status: "failed" } : { status: "pending" },
+              fresh.retry ? { status: "failed" } : { status: "pending" },
             );
           } else if (consId) {
             updateConsumed(consId, { status: "failed" });
           }
-          patchTask(task.id, { periodKey, doneCount, log: current.log });
+          patchTask(fresh.id, { periodKey, doneCount, log: current.log });
           if (err && typeof err === 'object' && 'retryable' in err && err.retryable === false) {
             current=pushLog(current,'器灵调用已停止自动重试，请核对使用记录后手动恢复');
             throw err;
           }
         }
       }
-      const reached = doneCount >= task.perRunCount;
+      const reached = doneCount >= fresh.perRunCount;
       current = pushLog(
         current,
         reached
-          ? `目标完成（${doneCount}/${task.perRunCount}），用时 ${((Date.now() - started) / 1000).toFixed(0)}s`
-          : `本次执行完成（${doneCount}/${task.perRunCount}），用时 ${((Date.now() - started) / 1000).toFixed(0)}s`,
+          ? `目标完成（${doneCount}/${fresh.perRunCount}），用时 ${((Date.now() - started) / 1000).toFixed(0)}s`
+          : `本次执行完成（${doneCount}/${fresh.perRunCount}），用时 ${((Date.now() - started) / 1000).toFixed(0)}s`,
       );
-      patchTask(task.id, {
-        status: reached && task.frequency === "once" ? "已完成" : "运行中",
-        enabled: reached && task.frequency === "once" ? false : true,
+      patchTask(fresh.id, {
+        status: reached && fresh.frequency === "once" ? "已完成" : "运行中",
+        enabled: reached && fresh.frequency === "once" ? false : true,
         periodKey,
         doneCount,
         lastRunAt: new Date().toISOString(),
         nextRunAt: reached
-          ? task.frequency === "once"
-            ? task.nextRunAt
-            : nextDayAt(task.startTime)
+          ? fresh.frequency === "once"
+            ? fresh.nextRunAt
+            : nextDayAt(fresh.startTime)
           : nextInterval(),
         log: current.log,
       });
@@ -771,8 +1133,8 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
         current,
         `任务执行失败：${err instanceof Error ? err.message : String(err)}`,
       );
-      patchTask(task.id, {
-        enabled: err && typeof err === "object" && "retryable" in err && err.retryable === false ? false : task.enabled,
+      patchTask(fresh.id, {
+        enabled: err && typeof err === "object" && "retryable" in err && err.retryable === false ? false : fresh.enabled,
         status: err && typeof err === "object" && "retryable" in err && err.retryable === false ? "已暂停" : "运行中",
         periodKey,
         doneCount,
@@ -859,14 +1221,11 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
     {
       title: "类型",
       key: "type",
-      width: 100,
+      width: 70,
       render: (_: unknown, t: HostTaskItem) => (
-        <span className="flex items-center gap-1">
-          <Tag color={t.contentType === "sticker" ? "purple" : "blue"}>
-            {t.contentType === "sticker" ? "贴图" : "文章"}
-          </Tag>
-          {t.removeAi && <Tag color="cyan">去AI</Tag>}
-        </span>
+        <Tag color={t.contentType === "sticker" ? "purple" : "blue"}>
+          {t.contentType === "sticker" ? "贴图" : "文章"}
+        </Tag>
       ),
     },
     {
@@ -911,14 +1270,14 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
       width: 150,
       render: (_: unknown, task: HostTaskItem) =>
         isTaskEnabled(task) ? (
-          new Date(task.nextRunAt).toLocaleString("zh-CN", { hour12: false })
+          beijingDateTime(task.nextRunAt)
         ) : (
           <span
             className="task-next-paused"
             title={
               task.status === "已完成"
                 ? "任务已完成"
-                : `原计划 ${new Date(task.nextRunAt).toLocaleString("zh-CN", { hour12: false })}`
+                : `原计划 ${beijingDateTime(task.nextRunAt)}`
             }
           >
             {task.status === "已完成" ? "已完成" : "已暂停调度"}
@@ -961,14 +1320,12 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
 
   const sourceOptions = [
     { value: "hot", label: "今日热点" },
-    { value: "wechat", label: "微信爆文" },
     { value: "material", label: "我的素材" },
   ];
 
   return {
     contextHolder,
     tasks,
-    openCreate,
     setCreateOpen,
     columns,
     editingTask,
@@ -978,6 +1335,7 @@ export function useTaskCenter({ active = true }: { active?: boolean }) {
     saveTask,
     accounts,
     sourceOptions,
+    skillOptions,
     categories,
     openPreview,
     previewOpen,

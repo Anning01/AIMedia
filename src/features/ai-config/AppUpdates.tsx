@@ -64,13 +64,13 @@ export function AppUpdates({
             <Button
               onClick={() =>
                 window.open(
-                  "https://github.com/Anning01/AIMedia/releases",
+                  "https://gitee.com/gongdnq/ten-thousand-manuscripts-hub/releases/latest",
                   "_blank",
                   "noopener,noreferrer",
                 )
               }
             >
-              前往 GitHub 下载
+              前往 Gitee 下载
             </Button>
           </div>
         )}

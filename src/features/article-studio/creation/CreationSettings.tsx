@@ -1,4 +1,10 @@
-import { Button,InputNumber,Select } from "@/components/shared/controls";
+import {
+  Button,
+  InputNumber,
+  Radio,
+  Select,
+  Switch,
+} from "@/components/shared/controls";
 import { GearIcon } from "@radix-ui/react-icons";
 import { useArticleWorkspace } from "../workspace-context";
 export function CreationSettings() {
@@ -14,6 +20,18 @@ export function CreationSettings() {
     usePromptSet,
     promptSets,
     openPromptMgr,
+    layoutMode,
+    setLayoutMode,
+    layoutSkills,
+    layoutSkillKey,
+    setLayoutSkillKey,
+    useWritingSkill,
+    setUseWritingSkill,
+    searchEnrich,
+    setSearchEnrich,
+    writingSkills,
+    writingSkillKey,
+    setWritingSkillKey,
   } = useArticleWorkspace();
   return (
     <div className="creation-settings-grid">
@@ -65,6 +83,65 @@ export function CreationSettings() {
             </>
           )}
         </div>
+      </div>
+      <div className="creation-field">
+        <label>写作增强</label>
+        <div className="creation-field-row">
+          <Switch checked={useWritingSkill} onChange={setUseWritingSkill} />
+          <span className="text-xs text-muted-foreground">
+            使用公众号写作 Skill 规则
+          </span>
+        </div>
+        {contentType === "article" && useWritingSkill && (
+          <Select
+            value={writingSkillKey}
+            onChange={setWritingSkillKey}
+            placeholder={
+              writingSkills.length ? "选择写作 Skill" : "尚未安装写作 Skill"
+            }
+            options={writingSkills.map((skill) => ({
+              value: skill.key,
+              label: `${skill.name} · v${skill.version}`,
+            }))}
+          />
+        )}
+      </div>
+      {contentType === "article" && (
+        <div className="creation-field">
+          <label>热点联网补全</label>
+          <div className="creation-field-row">
+            <Switch checked={searchEnrich} onChange={setSearchEnrich} />
+            <span className="text-xs text-muted-foreground">
+              生成前搜索并补充事件背景、关键数据和最新进展
+            </span>
+          </div>
+        </div>
+      )}
+      <div className="creation-field">
+        <label>排版方式</label>
+        <Radio.Group
+          value={layoutMode}
+          onChange={(event) =>
+            setLayoutMode(event.target.value === "fixed" ? "fixed" : "auto")
+          }
+          options={[
+            { label: "自动排版", value: "auto" },
+            { label: "固定排版", value: "fixed" },
+          ]}
+        />
+        {contentType === "article" && layoutMode === "auto" && (
+          <Select
+            value={layoutSkillKey}
+            onChange={setLayoutSkillKey}
+            placeholder={
+              layoutSkills.length ? "选择排版 Skill" : "尚未安装排版 Skill"
+            }
+            options={layoutSkills.map((skill) => ({
+              value: skill.key,
+              label: `${skill.name} · v${skill.version}`,
+            }))}
+          />
+        )}
       </div>
       <div className="creation-field">
         <label htmlFor="creation-prompt">提示词套件</label>

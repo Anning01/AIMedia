@@ -15,11 +15,9 @@ export default function ResourceLibrary({
   const refreshing =
     state.tab === "hot"
       ? state.hotLoading
-      : state.tab === "wechat"
-        ? state.wxLoading
-        : state.tab === "images"
-          ? state.imgLoading
-          : false;
+      : state.tab === "images"
+        ? state.imgLoading
+        : false;
   return (
     <ResourceLibraryProvider value={state}>
       <PageActions when={active}>

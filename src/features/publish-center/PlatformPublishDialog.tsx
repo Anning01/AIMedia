@@ -19,13 +19,13 @@ export function PlatformPublishDialog() {
   } = usePublishWorkspace();
   return (
     <Modal
-      title={pubPlatform === "公众号" ? "推送到公众号草稿箱" : "发布到平台"}
+      title="发布到平台"
       open={pubOpen}
       onCancel={() => {
         if (!pubLoading) setPubOpen(false);
       }}
       onOk={confirmPlatformPublish}
-      okText={pubPlatform === "公众号" ? "推送到草稿箱" : pubMode === "draft" ? "保存草稿" : "存草稿并发布"}
+      okText={pubMode === "draft" ? "保存草稿" : "存草稿并发布"}
       confirmLoading={pubLoading}
       width={520}
     >
@@ -46,7 +46,6 @@ export function PlatformPublishDialog() {
           setPubPlatform(v);
           setPubAccountId("");
           setPubWechatUsername("");
-          setPubMode(v === "公众号" ? "draft" : "publish");
         }}
         options={[
           { value: "公众号", label: "公众号" },
@@ -86,7 +85,7 @@ export function PlatformPublishDialog() {
         return (
           <>
             <div className="form-label" style={{ marginTop: 12 }}>
-              公众号子账号（推送草稿前自动切换并续期）
+              公众号子账号（发布前自动切换并续期）
             </div>
             <Select
               style={{ width: "100%" }}
@@ -105,9 +104,6 @@ export function PlatformPublishDialog() {
           </>
         );
       })()}
-      {pubPlatform === "公众号" ? (
-        <p className="mt-4 text-xs text-muted-foreground">仅推送到公众号草稿箱，正式发布请在公众号后台完成。</p>
-      ) : <>
       <div className="form-label" style={{ marginTop: 12 }}>
         发布方式
       </div>
@@ -122,7 +118,6 @@ export function PlatformPublishDialog() {
           { label: "仅保存到草稿箱", value: "draft" },
         ]}
       />
-      </>}
     </Modal>
   );
 }

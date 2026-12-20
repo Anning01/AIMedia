@@ -6,22 +6,9 @@ const images = require('./images.cjs');
 
 const BASE_URL = 'https://mp.weixin.qq.com';
 const DEFAULT_FINGERPRINT = '35dc47301bd07b69891ae7968e00661d';
+const protocolSignedCache = new Set();
 const PUBLISH_PARTITION = 'persist:wechat-publish';
 let publishSession = null;
-let sessionWork = Promise.resolve();
-
-// 切号和写入必须作为整体串行，避免托管、手动操作和保活交错切换身份。
-function withSession(work) {
-  const result = sessionWork.then(work);
-  sessionWork = result.catch(() => {});
-  return result;
-}
-
-function assertAccount(cookies, username) {
-  if (username && getCookieValue(cookies, 'slave_user') !== username) {
-    throw new Error('公众号登录身份与目标账号不一致，已停止操作，请在账号中心重新登录');
-  }
-}
 
 function getPublishSession() {
   if (!publishSession) {
@@ -260,6 +247,12 @@ function createReqState(initialCookie = '') {
   return state;
 }
 
+function normalizeReqState(cookiesOrState) {
+  if (cookiesOrState && typeof cookiesOrState === 'object' && typeof cookiesOrState.req === 'function') {
+    return cookiesOrState;
+  }
+  return createReqState(cookiesOrState);
+}
 
 function buildHeaders(cookies, token, extra = {}) {
   return {
@@ -721,6 +714,15 @@ async function switchAccount(token, cookies, username, fingerprint = DEFAULT_FIN
   };
 }
 
+function randomStr(len = 32) {
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  return Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function buildDraftFields(opts) {
   const {
     token,
@@ -750,6 +752,7 @@ function buildDraftFields(opts) {
     allowFastReprint = 1,
     allowReprint = 0,
     allowReprintModify = 0,
+    forPublish = false,
     composeInfo = '{"list":""}',
     stickerInfo = '{"is_stickers":0,"common_stickers_num":0,"union_stickers_num":0,"sticker_id_list":[],"has_invalid_sticker":0}',
     sections = '',
@@ -918,6 +921,13 @@ function buildDraftFields(opts) {
     ['remind_flag', 'null'],
     ['is_auto_type_setting', '3'],
     ['save_type', '0'],
+    ...(forPublish
+      ? [
+          ['masssend_check', '1'],
+          ['is_masssend', '1'],
+          ['location_page_show0', ''],
+        ]
+      : []),
     ['isneedsave', '0'],
   ];
   return fields;
@@ -953,6 +963,151 @@ function buildMultipartWithFile(fields, fileField, fileName, contentType, buffer
   head += CRLF;
   const tail = `${CRLF}--${boundary}--${CRLF}`;
   return { body: Buffer.concat([Buffer.from(head, 'utf8'), buffer, Buffer.from(tail, 'utf8')]), boundary };
+}
+
+const WECHAT_TAG_MAP = {
+  div: 'section',
+  article: 'section',
+  header: 'section',
+  footer: 'section',
+  main: 'section',
+  aside: 'section',
+  nav: 'section',
+  figure: 'section',
+  figcaption: 'p',
+  blockquote: 'section',
+  pre: 'section',
+  code: 'span',
+  h1: 'section',
+  h2: 'section',
+  h3: 'section',
+  h4: 'section',
+  h5: 'section',
+  h6: 'section',
+  ul: 'section',
+  ol: 'section',
+  li: 'section',
+  table: 'section',
+  tbody: 'section',
+  thead: 'section',
+  tfoot: 'section',
+  tr: 'section',
+  td: 'section',
+  th: 'section',
+  b: 'strong',
+  i: 'em',
+};
+const WECHAT_ALLOWED_TAGS = new Set([
+  'section',
+  'p',
+  'span',
+  'img',
+  'a',
+  'strong',
+  'em',
+  'br',
+]);
+const WECHAT_STYLE_ALLOWLIST = new Set([
+  'color',
+  'background',
+  'background-color',
+  'font-size',
+  'font-weight',
+  'font-family',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'text-decoration',
+  'text-indent',
+  'text-transform',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'border',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border-radius',
+  'width',
+  'max-width',
+  'min-width',
+  'height',
+  'max-height',
+  'min-height',
+  'vertical-align',
+  'white-space',
+  'word-break',
+  'overflow-wrap',
+  'list-style',
+  'box-sizing',
+  'opacity',
+  'display',
+]);
+
+function normalizeWechatStyle(style = '') {
+  const declarations = [];
+  for (const declaration of String(style || '').split(';')) {
+    const idx = declaration.indexOf(':');
+    if (idx <= 0) continue;
+    const prop = declaration.slice(0, idx).trim().toLowerCase();
+    let value = declaration.slice(idx + 1).trim();
+    if (!prop || !value) continue;
+
+    if (prop === 'display') {
+      if (/inline-flex/i.test(value)) value = 'inline-block';
+      else if (/flex|grid|table/i.test(value)) value = 'block';
+      else if (!/^(?:block|inline|inline-block|none)$/i.test(value)) continue;
+    } else if (prop === 'background' || prop === 'background-color') {
+      if (/gradient\(/i.test(value)) {
+        const colors = value.match(/#[0-9a-f]{3,8}|rgba?\([^)]*\)/gi);
+        value = colors?.[0] || 'transparent';
+      }
+    } else if (!WECHAT_STYLE_ALLOWLIST.has(prop)) {
+      continue;
+    }
+
+    if (value) declarations.push(`${prop}:${value}`);
+  }
+  return declarations.join(';');
+}
+
+function normalizeWechatContentHtml(html = '') {
+  return String(html || '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi, (_all, slash, rawTag, rawAttrs) => {
+      const sourceTag = String(rawTag || '').toLowerCase();
+      const mappedTag = WECHAT_TAG_MAP[sourceTag] || sourceTag;
+      const tag = WECHAT_ALLOWED_TAGS.has(mappedTag) ? mappedTag : 'section';
+      if (slash) return `</${tag}>`;
+
+      let attrs = String(rawAttrs || '');
+      const selfClosing = /\/\s*$/.test(attrs);
+      if (selfClosing) attrs = attrs.replace(/\/\s*$/, '').trimEnd();
+      attrs = attrs
+        .replace(/\s+on[a-z0-9_-]+\s*=\s*(["'])[\s\S]*?\1/gi, '')
+        .replace(/\s+id\s*=\s*(["'])[\s\S]*?\1/gi, '')
+        .replace(/\s+class\s*=\s*(["'])(.*?)\1/gi, (match, _quote, value) =>
+          /wx_topic_link/i.test(value) ? match : '',
+        );
+      attrs = attrs.replace(
+        /\s+style\s*=\s*(["'])([\s\S]*?)\1/i,
+        (_match, _quote, value) => {
+          const style = normalizeWechatStyle(value);
+          return style ? ` style="${style}"` : '';
+        },
+      );
+      if (tag === 'img' && !/\salt\s*=/i.test(attrs)) attrs += ' alt=""';
+      return `<${tag}${attrs}${selfClosing || tag === 'img' || tag === 'br' ? ' /' : ''}>`;
+    });
 }
 
 async function resolveImageSource(src) {
@@ -1116,15 +1271,16 @@ function buildStickerCropList(fileId) {
 }
 
 async function saveDraft(token, state, fingerprint, fields, options = {}) {
-  assertAccount(state.value, options.username);
-  const { mode = 'update', appmsgid = '' } = options;
+  const { mode = 'update', appmsgid = '', forPublish = false } = options;
   const sub = mode === 'create' ? 'create' : 'update';
   const { body, boundary } = buildMultipart(fields);
   const url = `${BASE_URL}/cgi-bin/operate_appmsg?t=ajax-response&sub=${sub}&type=77&token=${token}&lang=zh_CN`;
   const referer =
     mode === 'create'
       ? `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77&createType=0&token=${token}&lang=zh_CN&timestamp=${Date.now()}`
-      : `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=0&isFreePublish=0&token=${token}&lang=zh_CN&timestamp=${Date.now()}`;
+      : `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=${
+          forPublish ? 1 : 0
+        }&isFreePublish=0&token=${token}&lang=zh_CN&timestamp=${Date.now()}`;
   const r = await state.req(url, {
     method: 'POST',
     token,
@@ -1150,7 +1306,6 @@ async function saveDraft(token, state, fingerprint, fields, options = {}) {
   return {
     success: false,
     error: result?.base_resp?.err_msg || result?.msg || '保存草稿失败',
-    errorCode: Number(result?.base_resp?.ret ?? result?.ret),
   };
 }
 
@@ -1254,6 +1409,11 @@ async function createDraft(token, cookies, fingerprint, opts) {
     autoGenDigest = '1';
     isUserTitle = '1';
   } else {
+    html = normalizeWechatContentHtml(html);
+    const styleCount = (html.match(/\sstyle=/gi) || []).length;
+    console.log(
+      `[wechatMp] article content normalized: len=${html.length} inlineStyles=${styleCount}`,
+    );
     try {
       html = await uploadContentImages(token, state, html, referer);
     } catch (err) {
@@ -1294,7 +1454,7 @@ async function createDraft(token, cookies, fingerprint, opts) {
     copyrightType: opts.copyrightType || 0,
     claimSourceType: opts.claimSourceType || 0,
     isUserNoClaim: opts.isUserNoClaim || 0,
-
+    forPublish: !!opts.forPublish,
     sections,
     composeInfo,
     styleType,
@@ -1308,13 +1468,15 @@ async function createDraft(token, cookies, fingerprint, opts) {
   });
   return saveDraft(token, state, fingerprint, fields, {
     mode: 'create',
-    username: opts.username,
+    forPublish: !!opts.forPublish,
   });
 }
 
 async function updateDraft(token, cookies, fingerprint, appmsgid, dataSeq, opts = {}) {
   const state = createReqState(cookies);
-  const referer = `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=0&isFreePublish=0&token=${token}&lang=zh_CN&timestamp=${Date.now()}`;
+  const referer = `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=${
+    opts.forPublish ? 1 : 0
+  }&isFreePublish=0&token=${token}&lang=zh_CN&timestamp=${Date.now()}`;
   let html = opts.content || '';
   let cover = opts.cover || '';
   let fileId = '';
@@ -1324,13 +1486,16 @@ async function updateDraft(token, cookies, fingerprint, appmsgid, dataSeq, opts 
     if (auth.token) token = auth.token;
     if (auth.cookies) state.value = auth.cookies;
     await state.req(
-      `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=0&isFreePublish=0&token=${token}&lang=zh_CN`,
+      `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&type=77&appmsgid=${appmsgid}&isMul=1&replaceScene=0&isSend=${
+        opts.forPublish ? 1 : 0
+      }&isFreePublish=0&token=${token}&lang=zh_CN`,
       { token },
     );
   } catch (err) {
     console.warn(`[wechatMp] 编辑器预热失败：${err.message}`);
   }
   try {
+    html = normalizeWechatContentHtml(html);
     html = await uploadContentImages(token, state, html, referer);
   } catch (err) {
     console.warn(`[wechatMp] 正文图片上传失败，继续使用原图：${err.message}`);
@@ -1367,15 +1532,237 @@ async function updateDraft(token, cookies, fingerprint, appmsgid, dataSeq, opts 
     copyrightType: opts.copyrightType || 0,
     claimSourceType: opts.claimSourceType || 0,
     isUserNoClaim: opts.isUserNoClaim || 0,
-
+    forPublish: !!opts.forPublish,
     sections: opts.sections || '',
     composeInfo: opts.composeInfo || '',
   });
   return saveDraft(token, state, fingerprint, fields, {
     mode: 'update',
     appmsgid,
-    username: opts.username,
+    forPublish: !!opts.forPublish,
   });
+}
+
+async function signProtocolIfNeeded(token, state, fingerprint) {
+  if (protocolSignedCache.has(token)) return { success: true, cached: true };
+  try {
+    const url = `${BASE_URL}/cgi-bin/setprotocolsign?cgi=setprotocolsign&lang=zh_CN&token=${token}`;
+    const body = `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}&issigned=1`;
+    const r = await state.req(url, {
+      method: 'POST',
+      token,
+      extraHeaders: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        Referer: `${BASE_URL}/cgi-bin/home?t=home/index&token=${token}&lang=zh_CN`,
+      },
+      rawBody: body,
+    });
+    const ret = r.data?.base_resp?.ret;
+    protocolSignedCache.add(token);
+    if (ret === 0) {
+      console.log('[wechatMp] 协议签署成功');
+      return { success: true, cached: false };
+    }
+    console.warn(`[wechatMp] 协议签署返回非零: ret=${ret} err=${r.data?.base_resp?.err_msg}`);
+    return { success: false, ret, error: r.data?.base_resp?.err_msg };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+async function masssendPublish(token, cookies, appmsgid, fingerprint = DEFAULT_FINGERPRINT) {
+  const state = normalizeReqState(cookies);
+  const publishReferer = `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&appmsgid=${appmsgid}&token=${token}&lang=zh_CN`;
+  const pReq = (url, opts = {}) =>
+    state.req(url, { ...opts, extraHeaders: { Referer: publishReferer, ...(opts.extraHeaders || {}) } });
+  try {
+    const r1 = await pReq(
+      `${BASE_URL}/cgi-bin/masssendpage?f=json&preview_appmsgid=${appmsgid}&token=${token}&lang=zh_CN`,
+      { token },
+    );
+    const operationSeq = r1.data?.operation_seq;
+    await sleep(500);
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_same_material`, {
+      method: 'POST',
+      token,
+      form: { msgid: appmsgid, fingerprint, token, lang: 'zh_CN', f: 'json', ajax: '1' },
+    });
+    await sleep(500);
+    for (let i = 0; i < 3; i += 1) {
+      const firstCheck = i === 0 ? '&first_check=1' : '';
+      await pReq(
+        `${BASE_URL}/cgi-bin/masssend?action=get_appmsg_copyright_stat&token=${token}&lang=zh_CN`,
+        {
+          method: 'POST',
+          token,
+          extraHeaders: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+          rawBody: `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}${firstCheck}&type=10&appmsgid=${appmsgid}`,
+        },
+      );
+      await sleep(500);
+    }
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_ad&token=${token}&lang=zh_CN`, {
+      method: 'POST',
+      token,
+      form: {
+        appmsgid,
+        fingerprint,
+        token,
+        lang: 'zh_CN',
+        f: 'json',
+        ajax: '1',
+      },
+    });
+    await sleep(500);
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_music`, {
+      method: 'POST',
+      token,
+      form: { appmsgid, fingerprint, token, lang: 'zh_CN', f: 'json', ajax: '1' },
+    });
+    await sleep(1000);
+    // 对齐参考项目：新号首次群发前必须确认协议，否则返回 64007
+    await signProtocolIfNeeded(token, state, fingerprint);
+    const reqId = randomStr(32);
+    const reqTime = String(Date.now());
+    const body = `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}&ack=&code=&reprint_info=&reprint_confirm=0&list=&groupid=&sex=0&country=&province=&city=&send_time=0&type=10&share_page=1&synctxweibo=0&operation_seq=${operationSeq}&req_id=${reqId}&req_time=${reqTime}&sync_version=1&isFreePublish=false&appmsgid=${appmsgid}&isMulti=0&direct_send=1`;
+    const r8 = await pReq(
+      `${BASE_URL}/cgi-bin/masssend?t=ajax-response&token=${token}&lang=zh_CN`,
+      {
+        method: 'POST',
+        token,
+        extraHeaders: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        rawBody: body,
+      },
+    );
+    const result = r8.data;
+    if (result?.base_resp?.ret === 0) {
+      return { success: true, msgid: result.msgid, method: 'masssend', cookies: state.value };
+    }
+    return {
+      success: false,
+      error: result?.base_resp?.err_msg,
+      errorCode: result?.base_resp?.ret,
+      method: 'masssend',
+      cookies: state.value,
+    };
+  } catch (err) {
+    return { success: false, error: err.message, method: 'masssend', cookies: state.value };
+  }
+}
+
+async function freePublish(token, cookies, appmsgid, fingerprint = DEFAULT_FINGERPRINT) {
+  const state = normalizeReqState(cookies);
+  const publishReferer = `${BASE_URL}/cgi-bin/appmsg?t=media/appmsg_edit&action=edit&appmsgid=${appmsgid}&token=${token}&lang=zh_CN`;
+  const pReq = (url, opts = {}) =>
+    state.req(url, { ...opts, extraHeaders: { Referer: publishReferer, ...(opts.extraHeaders || {}) } });
+  try {
+    await pReq(
+      `${BASE_URL}/cgi-bin/masssend?t=ajax-response&for_check=1&is_release_publish_page=1&token=${token}&lang=zh_CN`,
+      {
+        method: 'POST',
+        token,
+        form: { appmsgid, fingerprint, token, lang: 'zh_CN', f: 'json', ajax: '1' },
+      },
+    );
+    await sleep(500);
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_same_material`, {
+      method: 'POST',
+      token,
+      form: { msgid: appmsgid, fingerprint, token, lang: 'zh_CN', f: 'json', ajax: '1' },
+    });
+    await sleep(500);
+    for (let i = 0; i < 3; i += 1) {
+      const firstCheck = i === 0 ? '&first_check=1' : '';
+      await pReq(
+        `${BASE_URL}/cgi-bin/masssend?action=get_appmsg_copyright_stat&token=${token}&lang=zh_CN`,
+        {
+          method: 'POST',
+          token,
+          extraHeaders: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+          rawBody: `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}${firstCheck}&type=10&appmsgid=${appmsgid}`,
+        },
+      );
+      await sleep(500);
+    }
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_ad&token=${token}&lang=zh_CN`, {
+      method: 'POST',
+      token,
+      extraHeaders: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      rawBody: `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}&appmsg_id=${appmsgid}&is_release_publish_page=1&send_time=0`,
+    });
+    await sleep(500);
+    await pReq(`${BASE_URL}/cgi-bin/masssend?action=check_music`, {
+      method: 'POST',
+      token,
+      form: { appmsgid, fingerprint, token, lang: 'zh_CN', f: 'json', ajax: '1' },
+    });
+    await sleep(500);
+    const r8 = await pReq(
+      `${BASE_URL}/cgi-bin/masssendpage?f=json&preview_appmsgid=${appmsgid}&token=${token}&lang=zh_CN`,
+      { token },
+    );
+    const operationSeq = r8.data?.operation_seq;
+    await sleep(1000);
+    // 对齐参考项目：新号首次发布前必须确认协议
+    await signProtocolIfNeeded(token, state, fingerprint);
+    const reqId = randomStr(32);
+    const reqTime = String(Date.now());
+    const body = `token=${token}&lang=zh_CN&f=json&ajax=1&fingerprint=${fingerprint}&random=${Math.random()}&ack=&code=&reprint_info=&reprint_confirm=0&list=&groupid=&sex=0&country=&province=&city=&send_time=0&type=10&share_page=1&synctxweibo=0&operation_seq=${operationSeq}&req_id=${reqId}&req_time=${reqTime}&sync_version=1&isFreePublish=true&appmsgid=${appmsgid}&isMulti=0&direct_send=1`;
+    const r9 = await pReq(
+      `${BASE_URL}/cgi-bin/masssend?t=ajax-response&is_release_publish_page=1&token=${token}&lang=zh_CN`,
+      {
+        method: 'POST',
+        token,
+        extraHeaders: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        rawBody: body,
+      },
+    );
+    const result = r9.data;
+    if (result?.base_resp?.ret === 0) {
+      return { success: true, msgid: result.msgid, method: 'free_publish', cookies: state.value };
+    }
+    return {
+      success: false,
+      error: result?.base_resp?.err_msg,
+      errorCode: result?.base_resp?.ret,
+      method: 'free_publish',
+      cookies: state.value,
+    };
+  } catch (err) {
+    return { success: false, error: err.message, method: 'free_publish', cookies: state.value };
+  }
+}
+
+async function publishWithFallback(token, cookies, appmsgid, fingerprint = DEFAULT_FINGERPRINT) {
+  // 对齐参考项目 mediaflow_v2：auto = 先群发，群发次数用完/协议未签/已发送等再降级免费发布
+  const state = normalizeReqState(cookies);
+  const massResult = await masssendPublish(token, state, appmsgid, fingerprint);
+  if (massResult.success) return massResult;
+
+  // 64007 = 协议未签署：强制签署后重试群发一次
+  if (massResult.errorCode === 64007) {
+    if (protocolSignedCache.has(token)) protocolSignedCache.delete(token);
+    const signRes = await signProtocolIfNeeded(token, state, fingerprint);
+    if (signRes.success) {
+      console.log('[wechatMp] 协议签署成功，重试群发');
+      await sleep(1000);
+      const retryResult = await masssendPublish(token, state, appmsgid, fingerprint);
+      if (retryResult.success) return retryResult;
+      await sleep(1000);
+      return await freePublish(token, state, appmsgid, fingerprint);
+    }
+  }
+
+  // 对齐参考项目：这些错误码均降级免费发布
+  if (
+    [64004, 64007, 720006, 200013, 10706].includes(massResult.errorCode) ||
+    massResult.error === '已经发送过了'
+  ) {
+    console.log(`[wechatMp] 群发失败(${massResult.errorCode || massResult.error})，降级免费发布`);
+    await sleep(1000);
+    return await freePublish(token, state, appmsgid, fingerprint);
+  }
+  return massResult;
 }
 
 async function refreshSession(
@@ -1502,8 +1889,6 @@ async function verifySession(token, cookies) {
 }
 
 module.exports = {
-  withSession,
-  assertAccount,
   BASE_URL,
   DEFAULT_FINGERPRINT,
   platformUa,
@@ -1512,9 +1897,13 @@ module.exports = {
   getPublicAccounts,
   switchAccount,
   setCookiesFromResponse,
+  normalizeWechatContentHtml,
   createDraft,
   updateDraft,
   saveDraft,
+  publishWithFallback,
+  masssendPublish,
+  freePublish,
   refreshSession,
   refreshAuth,
   verifySession,
