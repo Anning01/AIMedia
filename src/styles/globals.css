@@ -1,0 +1,160 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   AIMedia v2 — Apple HIG + Liquid Glass + Script Paper Design Tokens
+   ========================================================================== */
+
+:root {
+  --bg-canvas: #f4f4f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: rgba(255, 255, 255, 0.84);
+  --bg-paper: #faf9f5;
+  --bg-inset: rgba(118, 118, 128, 0.065);
+
+  --ink-primary: #14161f;
+  --ink-secondary: #525866;
+  --ink-muted: #8a909e;
+
+  --border-hairline: rgba(20, 22, 31, 0.075);
+  --glass-border: rgba(255, 255, 255, 0.72);
+  --glass-rim: rgba(255, 255, 255, 0.92);
+  --glass-shadow: 0 12px 34px -10px rgba(18, 22, 33, 0.09), 0 2px 8px -2px rgba(18, 22, 33, 0.04);
+
+  /* Default Brand Accent (WeChat Emerald / Studio Indigo switchable per platform) */
+  --acc: #07c160;
+  --acc-soft: rgba(7, 193, 96, 0.12);
+  --acc-ring: rgba(7, 193, 96, 0.24);
+
+  /* Fluid Spring Physics Curves */
+  --spring-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring-pop: cubic-bezier(0.22, 1.14, 0.36, 1);
+  --spring-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+.dark {
+  --bg-canvas: #090b10;
+  --bg-surface: #12151e;
+  --bg-elevated: rgba(22, 26, 37, 0.78);
+  --bg-paper: #151821;
+  --bg-inset: rgba(255, 255, 255, 0.042);
+
+  --ink-primary: #f3f5f9;
+  --ink-secondary: #a1a8b8;
+  --ink-muted: #687082;
+
+  --border-hairline: rgba(255, 255, 255, 0.078);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-rim: rgba(255, 255, 255, 0.11);
+  --glass-shadow: 0 18px 42px -12px rgba(0, 0, 0, 0.55), 0 2px 10px -2px rgba(0, 0, 0, 0.35);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+      "Hiragino Sans GB", "HarmonyOS Sans SC", "Segoe UI Variable", "Microsoft YaHei UI",
+      system-ui, sans-serif;
+    font-size: 13.5px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Liquid Glass Surface — Strictly reserved for chrome, floating bars, modals, island */
+.liquid-glass {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(26px) saturate(188%);
+  -webkit-backdrop-filter: blur(26px) saturate(188%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
+}
+
+/* Bento Card & Inset Grouped List (Anti-"Box-in-Box" Noise) */
+.studio-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: transform 240ms var(--spring-sheet), border-color 200ms ease, box-shadow 240ms var(--spring-sheet);
+}
+
+.studio-card-interactive {
+  cursor: pointer;
+}
+
+.studio-card-interactive:hover {
+  border-color: color-mix(in srgb, var(--acc) 36%, var(--border-hairline));
+  transform: translateY(-1px);
+}
+
+.studio-card-interactive:active {
+  transform: scale(0.986);
+}
+
+/* Tactile Press Physics */
+.pressable {
+  transition: transform 180ms var(--spring-sheet), opacity 160ms ease, background-color 180ms ease;
+}
+
+.pressable:active:not(:disabled) {
+  transform: scale(0.962);
+}
+
+/* Subtle Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(136, 144, 160, 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(136, 144, 160, 0.42);
+}
+
+/* Window Drag Region for macOS Overlay Traffic Lights */
+.tauri-drag-region {
+  -webkit-app-region: drag;
+}
+
+.tauri-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Accessibility Fallbacks */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--bg-surface);
+  }
+}
