@@ -6,10 +6,11 @@ import { filterHistory, HISTORY_PAGE_SIZE } from "./history-query";
 export function useHistoryBrowser() {
   const { history, setHistory, messageApi } = useArticleWorkspace();
   const [query, setQuery] = useState("");
+  const [source, setSource] = useState("");
   const [requestedPage, setRequestedPage] = useState(1);
   const filtered = useMemo(
-    () => filterHistory(history, query),
-    [history, query],
+    () => filterHistory(history, query, source),
+    [history, query, source],
   );
   const page = Math.min(
     requestedPage,
@@ -21,6 +22,10 @@ export function useHistoryBrowser() {
   );
   const search = (value: string) => {
     setQuery(value);
+    setRequestedPage(1);
+  };
+  const changeSource = (value: string) => {
+    setSource(value);
     setRequestedPage(1);
   };
   const remove = (id: string) => {
@@ -49,6 +54,8 @@ export function useHistoryBrowser() {
     history,
     query,
     search,
+    source,
+    changeSource,
     page,
     setPage: setRequestedPage,
     results,

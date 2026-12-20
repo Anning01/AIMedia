@@ -1,10 +1,16 @@
 import type { ArticleHistoryItem } from "@/data/localStore";
 export const HISTORY_PAGE_SIZE = 10;
-export function filterHistory(history: ArticleHistoryItem[], query: string) {
+export function filterHistory(
+  history: ArticleHistoryItem[],
+  query: string,
+  source = "",
+) {
   const keyword = query.trim().toLocaleLowerCase();
-  const sorted = [...history].sort(
-    (a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0),
-  );
+  const sorted = [...history]
+    .filter((item) => !source || (item.source || "studio") === source)
+    .sort(
+      (a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0),
+    );
   if (!keyword) return sorted;
   return sorted.filter((item) =>
     [

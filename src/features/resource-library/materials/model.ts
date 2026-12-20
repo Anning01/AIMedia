@@ -180,23 +180,42 @@ export function parseTxt(
   text: string,
   sep: "---" | "【标题】",
 ): Array<{ title: string; content: string }> {
-  const norm = text.replace(/\r\n/g, "\n").trim();
+  const norm = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u2028\u2029]/g, "\n")
+    .trim();
   if (!norm) return [];
+
+  const toMaterial = (part: string) => {
+    const lines = part.trim().split("\n");
+    const rawTitle = (lines[0] || "").replace(/^#+\s*/, "").trim();
+    const bracketedTitle = rawTitle.match(/^【([^】]+)】/)?.[1];
+    const title =
+      (bracketedTitle || rawTitle.replace(/^标题\s*[：:]\s*/, "")).trim() ||
+      "未命名素材";
+    const content = lines
+      .slice(1)
+      .join("\n")
+      .replace(/^[\s:：]+/, "")
+      .trim();
+    return { title, content };
+  };
+
   if (sep === "---") {
-    return norm
-      .split(/\n\s*---+\s*\n/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((p) => {
-        const lines = p.split("\n");
-        const title =
-          (lines[0] || "").replace(/^#+\s*/, "").trim() || "未命名素材";
-        const content = lines.slice(1).join("\n").trim();
-        return { title, content };
-      });
+    const separator =
+      /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|_{3,})[ \t]*(?=\n|$)/g;
+    let parts = norm.split(separator).map((part) => part.trim()).filter(Boolean);
+
+    // 用户选了“---”但文件实际用了【标题】时自动兼容，避免整篇只识别成一条。
+    if (parts.length === 1 && /(?:^|\n)\s*【[^】\n]+】/.test(norm)) {
+      parts = norm.split(/(?=【[^】\n]+】)/).map((part) => part.trim());
+    }
+
+    return parts.filter(Boolean).map(toMaterial);
   }
   return norm
-    .split(/(?=【[^】]+】)/)
+    .split(/(?=【[^】\n]+】)/)
     .map((s) => s.trim())
     .filter(Boolean)
     .map((p) => {

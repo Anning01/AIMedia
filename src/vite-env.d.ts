@@ -96,7 +96,6 @@ interface AiResult {
   japanese?: string;
   chinese?: string;
   reply?: string;
-  removeAi?: boolean;
   blocks?: Array<{
     type: string;
     text?: string;
@@ -127,6 +126,26 @@ interface UpdateProgressPayload {
 interface UpdateLogPayload {
   time?: string;
   msg?: string;
+}
+
+interface InstalledSkill {
+  key: string;
+  id: string;
+  name: string;
+  type: "writing" | "layout";
+  version: string;
+  description?: string;
+  scope: "official" | "custom";
+  sourceUrl?: string;
+  sha256?: string;
+  installedAt?: string;
+}
+
+interface SkillListResult {
+  ok: boolean;
+  skills: InstalledSkill[];
+  lastCheckedAt?: number;
+  error?: string;
 }
 
 interface XhsAuthor {
@@ -166,6 +185,21 @@ interface PlatformLoginSession {
   accountName?: string;
 }
 
+interface QilingHotNewsSource {
+  index: number;
+  title: string;
+  url: string;
+  siteName: string;
+  publishedAt: string;
+  summary: string;
+}
+
+interface QilingHotNewsHighlight {
+  title: string;
+  point: string;
+  sourceUrl: string;
+}
+
 interface Window {
   wangaohui?: {
     qilingConnect: (payload: { apiKey: string }) => Promise<QilingReply>;
@@ -192,6 +226,22 @@ interface Window {
     qilingRemovePause: (payload: { id?: string }) => Promise<QilingReply>;
     qilingRemoveResume: (payload: { id: string }) => Promise<QilingReply>;
     qilingRemoveAdopt: (payload: { id: string }) => Promise<QilingReply>;
+    qilingSearch: (payload: {
+      topic: string;
+      keywords?: string[];
+      count?: number;
+    }) => Promise<
+      QilingReply & {
+        topic?: string;
+        summary?: string;
+        highlights?: QilingHotNewsHighlight[];
+        sources?: QilingHotNewsSource[];
+        generatedAt?: string;
+        charged?: string;
+        balance?: string;
+        cached?: boolean;
+      }
+    >;
     cancelGeneration: (payload: {
       requestId: string;
     }) => Promise<{ ok: boolean; error?: string }>;
@@ -207,6 +257,12 @@ interface Window {
     winMaximize: () => Promise<void>;
     winClose: () => Promise<void>;
     appVersion: () => Promise<string>;
+    skillsList: () => Promise<SkillListResult>;
+    skillsReadRules: (payload: { key?: string }) => Promise<{ ok: boolean; rules: string }>;
+    skillsCheck: () => Promise<SkillListResult & { results?: unknown[]; skipped?: boolean }>;
+    skillsImportZip: () => Promise<{ ok: boolean; canceled?: boolean; skill?: InstalledSkill; error?: string }>;
+    skillsOpenDir: () => Promise<{ ok: boolean; error?: string }>;
+    skillsRemove: (payload: { key: string }) => Promise<{ ok: boolean; error?: string }>;
     updateCheck: () => Promise<{
       ok: boolean;
       hasUpdate?: boolean;
@@ -420,8 +476,6 @@ interface Window {
       digest?: string;
       saveDraftOnly?: boolean;
       wechatUsername?: string;
-      wechatAccounts?: Array<{ username?: string; appid?: string; acctType?: number; kind?: string }>;
-      currentUsername?: string;
       claimExclusive?: boolean;
       contentDeclaration?: string;
       bjhTtv?: boolean;
@@ -441,7 +495,6 @@ interface Window {
       cookies?: string;
       token?: string;
       lastRefresh?: string;
-      currentUsername?: string;
       error?: string;
     }>;
     wechatRefreshSession: (payload: {
@@ -464,15 +517,6 @@ interface Window {
       lastRefresh?: string;
       currentUsername?: string;
       appid?: string;
-      error?: string;
-    }>;
-    appDataRead: () => {
-      ok: boolean;
-      data?: Record<string, unknown>;
-      corrupted?: boolean;
-    };
-    appDataWrite: (data: Record<string, unknown>) => Promise<{
-      ok: boolean;
       error?: string;
     }>;
     platformVerify: (payload: {

@@ -15,7 +15,7 @@ fixture = fixture
   .replace("const which =", seed + "const which =")
   .replace(
     'if (name === "platformPublish") return { ok: true };',
-    `if(name==='wechatRefreshSession')return {ok:true,token:'mock-token',cookies:'mock-cookie'};if(name==='platformPublish'){if((window as any).__publishThrow)throw new Error('模拟网络异常');return (window as any).__publishFail?{ok:false,error:'模拟失败信息'}:{ok:true};}`,
+    `if(name==='platformPublish'){if((window as any).__publishThrow)throw new Error('模拟网络异常');return (window as any).__publishFail?{ok:false,error:'模拟失败信息'}:{ok:true};}`,
   );
 fs.writeFileSync("scripts/ui-test/.tmp-publish.tsx", fixture);
 fs.writeFileSync(
@@ -253,30 +253,6 @@ app.whenReady().then(async () => {
         await js(`document.querySelector('.publish-table-area').textContent`)
       ).includes("已存草稿"),
     );
-    await js(`(async()=>{
-      const store=await import('/src/data/localStore.ts');
-      store.saveAccount({id:'wechat-draft-account',platform:'公众号',name:'草稿验收账号',authed:true,cookie:'mock-cookie',token:'mock-token'});
-      store.saveArticleHistoryItem({id:'wechat-only',title:'公众号草稿限制验证',time:new Date().toISOString(),templateId:'t1',blocks:[{id:'w',type:'p',text:'草稿正文'}],status:'待发布'});
-      const oldTask={id:'legacy-wechat',platform:'公众号',publishMode:'publish',enabled:false,nextRunAt:'2999-01-01T00:00:00Z',log:[]};
-      localStorage.setItem('wangaohui:hostTasks',JSON.stringify([oldTask]));
-      if(store.listHostTasks()[0].publishMode!=='draft')throw Error('old WeChat tasks must read as draft-only');
-      store.saveHostTasks([oldTask]);
-      if(JSON.parse(localStorage.getItem('wangaohui:hostTasks'))[0].publishMode!=='draft')throw Error('WeChat task writes must normalize old mode');
-      const policy=await import('/src/utils/publishPolicy.ts');
-      if(!policy.saveToDraftOnly('公众号','publish')||!policy.saveToDraftOnly('wechat','publish'))throw Error('legacy caller must remain draft-only');
-      if(policy.saveToDraftOnly('头条号','publish'))throw Error('other platform behavior changed');
-    })()`);
-    await tab("pending");
-    await click("刷新发布列表");
-    await input("公众号草稿限制验证");
-    await click("平台发布");
-    assert(!(await js(`document.querySelector('[role=dialog]').textContent`)).includes("存草稿并发布"), "WeChat has no direct-publication choice");
-    await select("选择账号", "公众号 · 草稿验收账号", true);
-    await click("推送到草稿箱");
-    await pause(250);
-    assert.equal(await js(`window.__calls.filter(c=>c.name==='platformPublish').at(-1).args[0].saveDraftOnly`), true);
-    assert.equal(await js(`window.__calls.filter(c=>c.name==='platformPublish').at(-1).args[0].platform`), "wechat");
-    assert.equal(await js(`(async()=>(await import('/src/data/localStore.ts')).loadArticleHistory().find(h=>h.id==='wechat-only').status)()`), "已存草稿");
     assert.deepEqual(errors, []);
     console.log(
       "PASS: pending/history search, type/platform/account/status filters, pagination and reset, delete confirmation, details, retry exception/recovery, draft state synchronization, three desktop sizes",

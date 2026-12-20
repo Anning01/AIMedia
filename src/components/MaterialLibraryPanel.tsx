@@ -11,7 +11,7 @@ export default function MaterialLibraryPanel() {
   const state = useMaterials();
   return (
     <MaterialsProvider value={state}>
-      <div className="min-w-0">
+      <div className="flex h-full min-h-0 min-w-0 flex-col">
         <MaterialsToolbar />
         <MaterialGroups />
         <MaterialImportDialog />

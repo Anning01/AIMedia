@@ -27,6 +27,9 @@ export function HistoryWorkRow({
           <Tag color={work.kind === "sticker" ? "purple" : "blue"}>
             {work.kind === "sticker" ? "贴图" : "文章"}
           </Tag>
+          <Tag color={work.source === "automation" ? "orange" : "cyan"}>
+            {work.source === "automation" ? "自动托管" : "创作工坊"}
+          </Tag>
           {work.status && (
             <Tag color={HISTORY_STATUS_COLOR[work.status] || "default"}>
               {work.status}

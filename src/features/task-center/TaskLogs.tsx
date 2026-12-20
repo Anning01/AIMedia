@@ -1,4 +1,5 @@
 import { Drawer } from "@/components/shared/controls";
+import { beijingDateTime, localizeTaskLog } from "./model";
 import { useTaskCenter } from "./useTaskCenter";
 type Props = Pick<ReturnType<typeof useTaskCenter>, "logTask" | "setLogTask">;
 export function TaskLogs({ logTask, setLogTask }: Props) {
@@ -30,17 +31,15 @@ export function TaskLogs({ logTask, setLogTask }: Props) {
                       : undefined
                 }
               >
-                {l}
+                {localizeTaskLog(l)}
               </div>
             ))}
           </div>
           <div className="muted" style={{ marginTop: 12, fontSize: 12 }}>
             下次运行：
-            {new Date(logTask.nextRunAt).toLocaleString("zh-CN", {
-              hour12: false,
-            })}
+            {beijingDateTime(logTask.nextRunAt)}
             {logTask.lastRunAt
-              ? ` · 上次运行：${new Date(logTask.lastRunAt).toLocaleString("zh-CN", { hour12: false })}`
+              ? ` · 上次运行：${beijingDateTime(logTask.lastRunAt)}`
               : ""}
           </div>
         </div>

@@ -28,6 +28,7 @@ type Props = Pick<
   | "accounts"
   | "sourceOptions"
   | "categories"
+  | "skillOptions"
   | "openPreview"
 >;
 export function TaskEditor({
@@ -39,6 +40,7 @@ export function TaskEditor({
   accounts,
   sourceOptions,
   categories,
+  skillOptions,
   openPreview,
 }: Props) {
   return (
@@ -60,6 +62,12 @@ export function TaskEditor({
           wechatUsername: "",
           contentType: "article",
           promptSetId: "",
+          useWritingSkill: true,
+          writingSkillKey: "",
+          layoutMode: "auto",
+          layoutSkillKey: "",
+          removeAi: false,
+          searchEnrich: false,
           sourceType: "material",
           imageSource: "auto",
           imageCount: 1,
@@ -68,7 +76,6 @@ export function TaskEditor({
           startTime: "09:00",
           intervalMinutes: 1440,
           publishMode: "draft",
-          removeAi: false,
           retry: true,
         }}
       >
@@ -118,6 +125,95 @@ export function TaskEditor({
             }))}
           />
         </Form.Item>
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) => (
+            <Form.Item label="发布前自动去 AI（降低 AI 痕迹）">
+              <Space align="center">
+                <Form.Item name="removeAi" noStyle valuePropName="checked">
+                  <Switch disabled={getFieldValue("contentType") === "sticker"} />
+                </Form.Item>
+                <span className="text-xs text-muted-foreground">
+                  {getFieldValue("contentType") === "sticker"
+                    ? "去 AI：仅文章任务支持此功能。"
+                    : "去 AI：生成文章后先调用器灵降低 AI 痕迹，再自动配图、排版和发布；超过 2000 字会分段处理，并按实际调用次数计费。"}
+                </span>
+              </Space>
+            </Form.Item>
+          )}
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) => {
+            const article = getFieldValue("contentType") === "article";
+            return (
+              <>
+                <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Item
+                    name="useWritingSkill"
+                    label="写作增强 Skill"
+                    valuePropName="checked"
+                  >
+                    <Switch disabled={!article} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="layoutMode" label="排版方式">
+                    <Select
+                      disabled={!article}
+                      options={[
+                        { value: "auto", label: "自动排版（Skill）" },
+                        { value: "fixed", label: "固定排版（现有模板）" },
+                      ]}
+                    />
+                  </Form.Item>
+                </Col>
+                </Row>
+                {article &&
+                  (getFieldValue("useWritingSkill") ||
+                    getFieldValue("layoutMode") === "auto") && (
+                    <Row gutter={12}>
+                    {getFieldValue("useWritingSkill") && (
+                      <Col span={12}>
+                        <Form.Item
+                          name="writingSkillKey"
+                          label="写作 Skill"
+                        >
+                          <Select
+                            placeholder="选择写作 Skill"
+                            options={skillOptions
+                              .filter((skill) => skill.type === "writing")
+                              .map((skill) => ({
+                                value: skill.key,
+                                label: `${skill.name} · v${skill.version}`,
+                              }))}
+                          />
+                        </Form.Item>
+                      </Col>
+                    )}
+                    {getFieldValue("layoutMode") === "auto" && (
+                      <Col span={12}>
+                        <Form.Item
+                          name="layoutSkillKey"
+                          label="排版 Skill"
+                        >
+                          <Select
+                            placeholder="选择排版 Skill"
+                            options={skillOptions
+                              .filter((skill) => skill.type === "layout")
+                              .map((skill) => ({
+                                value: skill.key,
+                                label: `${skill.name} · v${skill.version}`,
+                              }))}
+                          />
+                        </Form.Item>
+                      </Col>
+                    )}
+                    </Row>
+                  )}
+              </>
+            );
+          }}
+        </Form.Item>
         <div className="mt-6 mb-3 flex items-center gap-3 first:mt-0">
           <span className="text-[13px] font-semibold text-foreground">账号与平台</span>
           <span className="h-px flex-1 bg-border" />
@@ -158,11 +254,10 @@ export function TaskEditor({
                     <Select
                       placeholder="平台"
                       options={platforms.map((p) => ({ value: p, label: p }))}
-                      onChange={(value: string) =>
+                      onChange={() =>
                         form.setFieldsValue({
                           accountId: undefined,
                           wechatUsername: undefined,
-                          publishMode: value === "公众号" ? "draft" : form.getFieldValue("publishMode"),
                         })
                       }
                     />
@@ -253,13 +348,41 @@ export function TaskEditor({
             </Form.Item>
           </Col>
         </Row>
-        <Row gutter={12}>
-          <Col span={12}>
-            <Form.Item noStyle shouldUpdate>
-              {({ getFieldValue }) => {
-                const ct = getFieldValue("contentType");
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) =>
+            getFieldValue("contentType") === "article" &&
+            getFieldValue("sourceType") === "hot" ? (
+              <Form.Item
+                name="searchEnrich"
+                label={
+                  <div>
+                    <div>热点素材联网补全</div>
+                    <div className="mt-1 text-xs font-normal text-muted-foreground">
+                      生成前补充事件背景、关键数据和最新进展；搜索失败时继续使用原始素材。
+                    </div>
+                  </div>
+                }
+                valuePropName="checked"
+              >
+                <Switch />
+              </Form.Item>
+            ) : null
+          }
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) => {
+            const ct = getFieldValue("contentType");
+            if (ct === "article" && getFieldValue("layoutMode") === "auto") {
+              return null;
+            }
+            return (
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Item noStyle shouldUpdate>
+                    {({ getFieldValue: getNestedFieldValue }) => {
+                      const nestedCt = getNestedFieldValue("contentType");
                 const tpls =
-                  ct === "sticker"
+                        nestedCt === "sticker"
                     ? allCoverTemplates().map((x) => ({
                         value: x.id,
                         label: x.name,
@@ -271,39 +394,44 @@ export function TaskEditor({
                 return (
                   <Form.Item
                     name="templateId"
-                    label={ct === "sticker" ? "首图模板" : "排版模板"}
+                          label={
+                            nestedCt === "sticker" ? "首图模板" : "排版模板"
+                          }
                   >
                     <Select options={tpls} placeholder="选择模板" />
                   </Form.Item>
                 );
-              }}
-            </Form.Item>
-          </Col>
-          <Col
-            span={12}
-            style={{
-              display: "flex",
-              alignItems: "flex-end",
-              paddingBottom: 24,
-            }}
-          >
-            <Space>
-              <Button icon={<EyeOutlined />} onClick={openPreview}>
-                预览模板
-              </Button>
-              {form.getFieldValue("contentType") !== "sticker" && (
-                <Form.Item name="accent" noStyle>
-                  <ColorPicker
-                    size="small"
-                    onChange={(c) =>
-                      form.setFieldsValue({ accent: c.toHexString() })
-                    }
-                  />
-                </Form.Item>
-              )}
-            </Space>
-          </Col>
-        </Row>
+                    }}
+                  </Form.Item>
+                </Col>
+                <Col
+                  span={12}
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-end",
+                    paddingBottom: 24,
+                  }}
+                >
+                  <Space>
+                    <Button icon={<EyeOutlined />} onClick={openPreview}>
+                      预览模板
+                    </Button>
+                    {ct !== "sticker" && (
+                      <Form.Item name="accent" noStyle>
+                        <ColorPicker
+                          size="small"
+                          onChange={(c) =>
+                            form.setFieldsValue({ accent: c.toHexString() })
+                          }
+                        />
+                      </Form.Item>
+                    )}
+                  </Space>
+                </Col>
+              </Row>
+            );
+          }}
+        </Form.Item>
         <div className="mt-6 mb-3 flex items-center gap-3 first:mt-0">
           <span className="text-[13px] font-semibold text-foreground">图片与数量</span>
           <span className="h-px flex-1 bg-border" />
@@ -404,9 +532,7 @@ export function TaskEditor({
                 <Form.Item name="publishMode" label="发布方式">
                   <Radio.Group
                     optionType="button"
-                    options={getFieldValue("platform") === "公众号" ? [
-                      { label: "推送草稿箱", value: "draft" },
-                    ] : [
+                    options={[
                       { label: "存草稿", value: "draft" },
                       { label: "自动发布", value: "publish" },
                     ]}
@@ -420,33 +546,10 @@ export function TaskEditor({
           className="muted"
           style={{ fontSize: 12, marginTop: -8, marginBottom: 8 }}
         >
-          公众号任务仅推送草稿箱。当天完成设定篇数后停止，第二天继续；一次任务达到篇数后结束。
+          每天任务：当天成功发布达到设定篇数后，当天不再执行，第二天开始新一天；一次任务：达到篇数后任务结束。
+          <br />
+          同一微信账号下的公众号任务，开始执行时间需间隔 5 分钟以上。
         </div>
-        <Form.Item noStyle shouldUpdate>
-          {({ getFieldValue }) =>
-            getFieldValue("contentType") === "sticker" ? null : (
-              <>
-                <div className="mt-6 mb-3 flex items-center gap-3 first:mt-0">
-                  <span className="text-[13px] font-semibold text-foreground">AI 处理</span>
-                  <span className="h-px flex-1 bg-border" />
-                </div>
-                <Form.Item
-                  name="removeAi"
-                  label="生成后去 AI 味（器灵 remove-ai）"
-                  valuePropName="checked"
-                >
-                  <Switch />
-                </Form.Item>
-                <div
-                  className="muted"
-                  style={{ fontSize: 12, marginTop: -8, marginBottom: 8 }}
-                >
-                  正文生成后、排版前先过器灵去 AI 处理；按 2000 字分段提交，每段计一次调用；处理失败时本次任务记失败并不发布。
-                </div>
-              </>
-            )
-          }
-        </Form.Item>
         <div className="mt-6 mb-3 flex items-center gap-3 first:mt-0">
           <span className="text-[13px] font-semibold text-foreground">失败处理</span>
           <span className="h-px flex-1 bg-border" />

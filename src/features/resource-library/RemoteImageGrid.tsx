@@ -1,23 +1,29 @@
 import { ImageIcon } from "@radix-ui/react-icons";
+import type { CSSProperties } from "react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MediaImageGroup } from "@/components/shared/media-image";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RemoteImageCard } from "./RemoteImageCard";
 import { useResourceLibraryContext } from "./workspace-context";
+import { IMG_COLUMNS, IMG_PAGE_SIZE } from "./model";
 
 export function RemoteImageGrid() {
   const { imgLoading, imgList, savingId, saveImage } =
     useResourceLibraryContext();
+  const gridStyle = {
+    gridTemplateColumns: `repeat(${IMG_COLUMNS}, minmax(0, 1fr))`,
+  } as CSSProperties;
 
   if (imgLoading) {
     return (
       <div
-        className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3"
+        className="grid gap-3"
+        style={gridStyle}
         aria-busy="true"
         role="status"
         aria-label="加载中"
       >
-        {Array.from({ length: 12 }).map((_, index) => (
+        {Array.from({ length: IMG_PAGE_SIZE }).map((_, index) => (
           <Skeleton key={index} className="aspect-[4/3] rounded-lg" />
         ))}
       </div>
@@ -36,7 +42,7 @@ export function RemoteImageGrid() {
 
   return (
     <MediaImageGroup>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
+      <div className="grid gap-3" style={gridStyle}>
         {imgList.map((image) => (
           <RemoteImageCard
             key={image.id}

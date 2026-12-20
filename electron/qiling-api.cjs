@@ -15,7 +15,10 @@ function createQilingApi({
   base = BASE,
   fetcher = (...args) => fetch(...args),
 } = {}) {
-  async function request(path, { key, method = "GET", body, signal } = {}) {
+  async function request(
+    path,
+    { key, method = "GET", body, signal, idempotencyKey } = {},
+  ) {
     signal?.throwIfAborted();
     let response;
     try {
@@ -23,6 +26,7 @@ function createQilingApi({
         method,
         headers: {
           "Content-Type": "application/json",
+          ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
           ...(key
             ? path.startsWith("/v1/")
               ? { Authorization: `Bearer ${key}` }
@@ -67,7 +71,10 @@ function createQilingApi({
       const detail =
         typeof data.detail === "string"
           ? data.detail
-          : data.error?.message || data.message || `HTTP ${response.status}`;
+          : data.detail?.message ||
+            data.error?.message ||
+            data.message ||
+            `HTTP ${response.status}`;
       const message =
         response.status === 402
           ? "器灵调用余额不足，请充值后再操作"

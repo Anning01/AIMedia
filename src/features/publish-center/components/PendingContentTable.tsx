@@ -10,7 +10,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { ArticleHistoryItem } from "@/data/localStore";
-import { TrashIcon, UploadIcon } from "@radix-ui/react-icons";
+import { Pencil1Icon, TrashIcon, UploadIcon } from "@radix-ui/react-icons";
 import { usePublishWorkspace } from "../workspace-context";
 import { PublishStatusBadge } from "./PublishStatusBadge";
 export function PendingContentTable({
@@ -18,7 +18,8 @@ export function PendingContentTable({
 }: {
   items: ArticleHistoryItem[];
 }) {
-  const { publishFromHistory, deletePending } = usePublishWorkspace();
+  const { publishFromHistory, deletePending, editPending } =
+    usePublishWorkspace();
   return (
     <Table className="publish-table publish-pending-table">
       <TableHeader>
@@ -37,6 +38,9 @@ export function PendingContentTable({
                 <Badge variant="secondary" className="publish-kind">
                   {work.kind === "sticker" ? "贴图" : "文章"}
                 </Badge>
+                <Badge variant="outline" className="publish-source">
+                  {work.source === "automation" ? "自动托管" : "创作工坊"}
+                </Badge>
                 <span title={work.title}>{work.title}</span>
               </div>
             </TableCell>
@@ -44,16 +48,29 @@ export function PendingContentTable({
               {new Date(work.time).toLocaleString("zh-CN", { hour12: false })}
             </TableCell>
             <TableCell>
-              <PublishStatusBadge status="待发布" />
+              <PublishStatusBadge
+                status={
+                  work.status === "发布失败"
+                    ? "失败"
+                    : work.status || "待发布"
+                }
+              />
             </TableCell>
             <TableCell>
               <div className="publish-row-actions">
                 <Button
                   size="small"
+                  icon={<Pencil1Icon />}
+                  onClick={() => editPending(work)}
+                >
+                  编辑
+                </Button>
+                <Button
+                  size="small"
                   icon={<UploadIcon />}
                   onClick={() => publishFromHistory(work)}
                 >
-                  平台发布
+                  发布 / 存草稿
                 </Button>
                 <UIButton
                   variant="ghost"

@@ -4,6 +4,13 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+let imageStore = null;
+try {
+  imageStore = require('./images.cjs');
+} catch {
+  /* 非 Electron 环境 */
+}
+
 function normalizeCookie(raw = '') {
   const text = String(raw || '').trim();
   if (!text) return '';
@@ -88,6 +95,12 @@ async function uploadImage(cookie, token, imageUrl) {
     if (!m) throw new Error('非法URL');
     buf = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]), 'utf8');
     contentType = m[1] || 'image/jpeg';
+  } else if (/^wgh-image:\/\//i.test(String(imageUrl))) {
+    if (!imageStore) throw new Error('本地图片存储不可用');
+    const local = await imageStore.readImageBuffer(imageUrl);
+    buf = local.buf;
+    contentType = local.contentType || 'image/jpeg';
+    if (!buf.length) throw new Error('本地图片内容为空');
   } else {
     const imgResp = await fetch(imageUrl, {
       headers: { 'User-Agent': UA },
@@ -154,8 +167,14 @@ async function publishArticle(cookie, payload = {}, onLog) {
       try {
         imgUrlMap[imgUrl] = await uploadImage(cookieStr, token, imgUrl);
       } catch (e) {
-        log(`图片上传失败保留原链: ${e.message}`);
-        imgUrlMap[imgUrl] = imgUrl;
+        const kind = /^wgh-image:\/\//i.test(imgUrl)
+          ? '本地图片'
+          : /^data:/i.test(imgUrl)
+            ? '内嵌图片'
+            : '网络图片';
+        throw new Error(
+          `百家号正文图片无法上传（${kind}）：${e?.message || e}`,
+        );
       }
     }
     for (const [origUrl, proxyUrl] of Object.entries(imgUrlMap)) {
@@ -348,4 +367,10 @@ async function verifyLogin(cookie) {
   }
 }
 
-module.exports = { publishArticle, verifyLogin, normalizeCookie, getToken };
+module.exports = {
+  publishArticle,
+  verifyLogin,
+  normalizeCookie,
+  getToken,
+  uploadImage,
+};

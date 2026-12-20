@@ -6,7 +6,7 @@ export function MaterialGroupSidebar() {
   return (
     <nav
       aria-label="素材组"
-      className="flex min-w-0 flex-col gap-0.5 lg:max-h-[560px] lg:overflow-y-auto lg:pr-1"
+      className="flex min-h-0 min-w-0 flex-col gap-0.5 lg:overflow-y-auto lg:pr-1"
     >
       {groups.map((group) => (
         <MaterialGroupOption

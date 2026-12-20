@@ -1,6 +1,7 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { TextDecoder } = require('util');
 const { runPipeline, testConnection, chatWithProvider } = require('./pipeline.cjs');
 const { fetchXhsNote, downloadNoteImages, publishXhsNote } = require('./xhs.cjs');
 const { analyzeNoteImages } = require('./vision.cjs');
@@ -20,28 +21,37 @@ const {
   publishArticle: publishBaijiahao,
   verifyLogin: verifyBaijiahao,
 } = require('./baijiahao.cjs');
-const { readAppData, writeAppData } = require('./app-data.cjs');
 const aiConfig = require('./ai-config.cjs');
+const skillManager = require('./skill-manager.cjs');
 const { createQilingService } = require('./qiling-service.cjs');
-const { createRemoveRunner } = require('./qiling-remove-runner.cjs');
+const { createQilingSearch } = require('./qiling-search.cjs');
 const { isQilingUrl } = require('./qiling-api.cjs');
 let qiling;
+let qilingSearch;
 const qilingService = () => qiling ||= createQilingService({config:aiConfig,directory:app.getPath('userData'),openExternal:url=>shell.openExternal(url)});
-let removeRunner;
-// 托管任务专用的去 AI 后台执行器，与创作工坊的人工交互任务彼此独立
-const removeRunnerService = () => removeRunner ||= createRemoveRunner({config:aiConfig,directory:app.getPath('userData')});
+const qilingSearchService = () => qilingSearch ||= createQilingSearch({config:aiConfig,directory:app.getPath('userData')});
 const aiError = error => ({ok:false,error:error.message||String(error),code:error.code,retryable:error.retryable});
 const callConfig = payload => ({...readAiConfig(),AI_REQUEST_ID:payload.requestId || require('crypto').randomUUID()});
+
+function decodeTextFile(buffer) {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buffer.subarray(2));
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buffer.subarray(2));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    return new TextDecoder('gb18030', { fatal: true }).decode(buffer);
+  }
+}
 
 const IMAGEHOST_CONFIG = path.join(__dirname, '..', 'config', 'imagehost.json');
 const readAiConfig = aiConfig.runtimeConfig;
 
 function registerIpc() {
-  // 读用 sendSync（渲染进程同步读取），必须用 ipcMain.on 注册，不能用 ipcMain.handle
-  ipcMain.on('app-data-read', (event) => {
-    event.returnValue = readAppData();
-  });
-  ipcMain.handle('app-data-write', (_e, payload) => writeAppData(payload));
+  skillManager.registerSkillIpc();
   ipcMain.handle('window-minimize', () => {
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
     win?.minimize();
@@ -91,25 +101,32 @@ function registerIpc() {
     return { ok: true, name: path.basename(file), dataUrl };
   });
   ipcMain.handle('select-text-file', async () => {
-    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    const result = await dialog.showOpenDialog(win, {
-      title: '选择素材 txt 文件',
-      properties: ['openFile'],
-      filters: [{ name: '文本文件', extensions: ['txt', 'md'] }],
-    });
-    if (result.canceled || !result.filePaths.length) {
-      return { ok: false, canceled: true };
+    try {
+      const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+      const result = await dialog.showOpenDialog(win, {
+        title: '选择素材 txt 文件',
+        properties: ['openFile'],
+        filters: [{ name: '文本文件', extensions: ['txt', 'md'] }],
+      });
+      if (result.canceled || !result.filePaths.length) {
+        return { ok: false, canceled: true };
+      }
+      const file = result.filePaths[0];
+      const stat = fs.statSync(file);
+      if (stat.size > 5 * 1024 * 1024) {
+        return { ok: false, error: '文件超过 5MB，请拆分后再导入' };
+      }
+      const content = decodeTextFile(fs.readFileSync(file)).replace(/^\uFEFF/, '');
+      if (!content.trim()) {
+        return { ok: false, error: '文件内容为空，请检查文件后重试' };
+      }
+      return { ok: true, name: path.basename(file), path: file, content };
+    } catch (error) {
+      return { ok: false, error: `读取文件失败：${error.message || error}` };
     }
-    const file = result.filePaths[0];
-    const stat = fs.statSync(file);
-    if (stat.size > 5 * 1024 * 1024) {
-      return { ok: false, error: '文件超过 5MB，请拆分后再导入' };
-    }
-    const content = fs.readFileSync(file, 'utf8');
-    return { ok: true, name: path.basename(file), path: file, content };
   });
   ipcMain.handle('select-images', async (_e, payload = {}) => {
-    const max = Math.min(Math.max(Number(payload.max) || 3, 1), 9);
+    const max = Math.min(Math.max(Number(payload.max) || 3, 1), 100);
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
     const result = await dialog.showOpenDialog(win, {
       title: max > 3 ? `选择图片（最多 ${max} 张）` : '选择文章配图（最多 3 张）',
@@ -361,6 +378,7 @@ function registerIpc() {
     'qiling-remove-pause': (e,p) => ({job:qilingService().pauseRemove(p.id,e.sender.id)}),
     'qiling-remove-resume': (_e,p) => ({job:qilingService().resumeRemove(p.id)}),
     'qiling-remove-adopt': (_e,p) => ({job:qilingService().adoptRemove(p.id)}),
+    'qiling-search': (_e,p) => qilingSearchService().search(p),
     'qiling-open-account': (_e,p) => qilingService().openAccount(p.page),
   };
   const owners=new Set();
@@ -396,20 +414,6 @@ function registerIpc() {
   ipcMain.handle('llm-chat',async(e,payload={})=>generateCall(e,payload,async cfg=>({ok:true,reply:await chatWithProvider(payload,cfg)})));
   ipcMain.handle('generate-article',async(e,payload={})=>generateCall(e,payload,async cfg=>{
     const result=await runPipeline(payload,cfg);
-    // 托管任务可选开启去 AI 味：正文生成后、排版前先过器灵 remove-ai，失败则整篇不发布。
-    if(payload.removeAi===true){
-      const {articleBlocks}=require('./article-text.cjs');
-      let cleaned;
-      try{
-        cleaned=await removeRunnerService().runRemove({text:result.chinese,allowSplit:true},"host:"+e.sender.id);
-      }catch(error){
-        // 去 AI 可能已付费提交，失败不得自动重试，否则会重复付费。
-        throw Object.assign(new Error(error&&error.message?error.message:"去 AI 处理失败"),{code:'QILING_REMOVE_FAILED',retryable:false});
-      }
-      const chinese=String(cleaned.text||"").trim();
-      if(!chinese)throw Object.assign(new Error("去 AI 处理后正文为空，本次任务不发布，请核对使用记录"),{code:'QILING_REMOVE_FAILED',retryable:false});
-      return {ok:true,mode:result.mode,chinese,blocks:articleBlocks(chinese),removeAi:true};
-    }
     return {ok:true,mode:result.mode,chinese:result.chinese,blocks:Array.isArray(result.blocks)?result.blocks:[]};
   }));
   ipcMain.handle('test-ai-config', async (_event, payload = {}) => {
@@ -557,17 +561,15 @@ function registerIpc() {
   ipcMain.handle('wechat-sync-accounts', async (_e, payload = {}) => {
     try {
       // 对齐参考项目：同步前先刷新最新 token/cookie，避免用旧 token 请求导致失败
-      return await wechatMp.withSession(async () => {
-        const auth = await wechatMp.refreshAuth(payload.token, payload.cookie);
-        const r = await getPublicAccounts(auth.token, auth.cookies);
-        return {
-          ok: r.success,
-          accounts: r.accounts || [],
-          token: auth.token,
-          cookies: auth.cookies,
-          error: r.error,
-        };
-      });
+      const auth = await wechatMp.refreshAuth(payload.token, payload.cookie);
+      const r = await getPublicAccounts(auth.token, auth.cookies);
+      return {
+        ok: r.success,
+        accounts: r.accounts || [],
+        token: auth.token,
+        cookies: auth.cookies,
+        error: r.error,
+      };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
@@ -646,7 +648,7 @@ function registerIpc() {
         title: payload.title,
         content: payload.content,
         cover_image_url: payload.coverImageUrl || '',
-        save_draft_only: platform === 'wechat' || payload.saveDraftOnly === true,
+        save_draft_only: payload.saveDraftOnly === true,
         claim_exclusive: payload.claimExclusive,
         content_declaration: payload.contentDeclaration,
         tuwen_wtt_transfer: payload.tuwenWttTransfer,
@@ -692,85 +694,159 @@ function registerIpc() {
         return { ok: r.success, ...r };
       }
       if (platform === 'wechat') {
-        return await wechatMp.withSession(async () => {
-          const username = String(payload.wechatUsername || '').trim();
-          const selectTarget = async () => {
-            const auth = await wechatMp.refreshSession(
-              token, cookie, username || undefined, fingerprint, undefined,
-              payload.wechatAccounts, payload.currentUsername,
-            );
-            if (!auth.success || !auth.cookies) throw new Error(auth.error || '切换公众号登录态失败');
-            wechatMp.assertAccount(auth.cookies, username);
-            token = auth.token || token;
-            cookie = auth.cookies;
-          };
-          if (username) await selectTarget();
-          // 草稿操作后回写本次实际使用的登录态
-          let currentToken = token;
-          let currentCookie = cookie;
-          const postAuth = async (tk, ck) => {
-            try {
-              const auth = await wechatMp.refreshAuth(tk, ck);
-              if (auth.success && auth.cookies && auth.found) {
-                return { token: auth.token || tk, cookies: auth.cookies, lastRefresh: auth.lastRefresh };
-              }
-            } catch {
-              /* ignore */
+        console.log(
+          `[ipc] platform-publish wechat: target=${payload.wechatUsername || '(default)'} token=${token} cookiesLen=${String(
+            cookie || '',
+          ).length}`,
+        );
+        // 对齐参考项目：发布/存草稿成功后，用发布链路实际使用的 cookie 刷新并回写当前账号凭证
+        let currentToken = token;
+        let currentCookie = cookie;
+        const postAuth = async (tk, ck) => {
+          try {
+            const auth = await wechatMp.refreshAuth(tk, ck);
+            if (auth.success && auth.cookies && auth.found) {
+              return { token: auth.token || tk, cookies: auth.cookies, lastRefresh: auth.lastRefresh };
             }
-            return { token: tk, cookies: ck, lastRefresh: undefined };
-          };
-          const draftOpts = {
-            username,
-            title: common.title,
-            content: common.content,
-            digest: payload.digest || '',
-            cover: payload.coverImageUrl || '',
-            postType: payload.postType === 'sticker' ? 'sticker' : 'article',
-            images: Array.isArray(payload.images) ? payload.images : [],
-            claimSourceType: payload.claimSourceType || 0,
-            isUserNoClaim: payload.isUserNoClaim || 0,
-            copyrightType: payload.copyrightType || 0,
-            sections: payload.sections0 || '',
-            composeInfo: payload.composeInfo || '',
-          };
-          let draft = await wechatMp.createDraft(
+          } catch {
+            /* ignore */
+          }
+          return { token: tk, cookies: ck, lastRefresh: undefined };
+        };
+        const draftOpts = {
+          title: common.title,
+          content: common.content,
+          digest: payload.digest || '',
+          cover: payload.coverImageUrl || '',
+          postType: payload.postType === 'sticker' ? 'sticker' : 'article',
+          images: Array.isArray(payload.images) ? payload.images : [],
+          claimSourceType: payload.claimSourceType || 0,
+          isUserNoClaim: payload.isUserNoClaim || 0,
+          copyrightType: payload.copyrightType || 0,
+          // 存草稿必须走普通草稿模式；强制 forPublish 会让微信按群发内容处理并重置样式
+          forPublish: !common.save_draft_only,
+          sections: payload.sections0 || '',
+          composeInfo: payload.composeInfo || '',
+        };
+        let draft = await wechatMp.createDraft(
+          token,
+          cookie,
+          fingerprint,
+          draftOpts,
+        );
+        if (draft.success && draft.cookies) {
+          cookie = draft.cookies;
+          currentCookie = draft.cookies;
+          currentToken = token;
+        }
+        if (
+          !draft.success &&
+          (draft.errorCode === 200003 ||
+            /invalid session|invalid csrf|csrf token/i.test(draft.error || ''))
+        ) {
+          // 会话/CSRF 失效：重新切号续期后重试一次
+          const rr = await wechatMp.refreshSession(
             token,
             cookie,
+            payload.wechatUsername,
             fingerprint,
-            draftOpts,
           );
-          if (draft.success && draft.cookies) {
-            cookie = draft.cookies;
-            currentCookie = draft.cookies;
-            currentToken = token;
-          }
-          if (
-            !draft.success &&
-            (draft.errorCode === 200003 ||
-              /invalid session|invalid csrf|csrf token/i.test(draft.error || ''))
-          ) {
-            // 会话/CSRF 失效：重新切号续期后重试一次
-            await selectTarget();
+          if (rr.success && rr.cookies) {
+            cookie = rr.cookies;
+            token = rr.token || token;
             currentToken = token;
             currentCookie = cookie;
-            draft = await wechatMp.createDraft(token, cookie, fingerprint, draftOpts);
+            draft = await wechatMp.createDraft(
+              token,
+              cookie,
+              fingerprint,
+              draftOpts,
+            );
             if (draft.success && draft.cookies) cookie = draft.cookies;
           }
-          if (!draft.success) {
-            const auth = await postAuth(currentToken, currentCookie);
-            return { ok: false, error: draft.error, token: auth.token, cookies: auth.cookies };
-          }
-          const auth = await postAuth(token, cookie);
-          wechatMp.assertAccount(auth.cookies, username);
+        }
+        if (!draft.success) {
+          const auth = await postAuth(currentToken, currentCookie);
+          return { ok: false, error: draft.error, token: auth.token, cookies: auth.cookies };
+        }
+        if (common.save_draft_only) {
+          const auth = await postAuth(currentToken, currentCookie);
           return {
             ok: true,
             articleId: draft.appmsgid,
             method: 'draft',
             token: auth.token,
             cookies: auth.cookies,
-            currentUsername: username || undefined,
           };
-        });
+        }
+        const pub = await wechatMp.publishWithFallback(
+          token,
+          cookie,
+          draft.appmsgid,
+          fingerprint,
+        );
+        if (pub.cookies) {
+          cookie = pub.cookies;
+          currentCookie = pub.cookies;
+        }
+        if (
+          !pub.success &&
+          (pub.errorCode === 200003 ||
+            /invalid session|invalid csrf|csrf token/i.test(pub.error || ''))
+        ) {
+          const rr2 = await wechatMp.refreshSession(
+            token,
+            cookie,
+            payload.wechatUsername,
+            fingerprint,
+          );
+          if (rr2.success && rr2.cookies) {
+            currentToken = rr2.token || token;
+            currentCookie = rr2.cookies;
+            const pub2 = await wechatMp.publishWithFallback(
+              rr2.token || token,
+              rr2.cookies,
+              draft.appmsgid,
+              fingerprint,
+            );
+            if (pub2.cookies) currentCookie = pub2.cookies;
+            const auth2 = await postAuth(currentToken, currentCookie);
+            if (pub2.success) {
+              return {
+                ok: true,
+                articleId: draft.appmsgid,
+                method: pub2.method,
+                msgid: pub2.msgid,
+                token: auth2.token,
+                cookies: auth2.cookies,
+              };
+            }
+            return {
+              ok: false,
+              error: pub2.error,
+              articleId: draft.appmsgid,
+              token: auth2.token,
+              cookies: auth2.cookies,
+            };
+          }
+        }
+        const auth = await postAuth(currentToken, currentCookie);
+        return pub.success
+          ? {
+              ok: true,
+              articleId: draft.appmsgid,
+              method: pub.method,
+              msgid: pub.msgid,
+              token: auth.token,
+              cookies: auth.cookies,
+            }
+          : {
+              ok: false,
+              error: pub.error,
+              articleId: draft.appmsgid,
+              token: auth.token,
+              cookies: auth.cookies,
+            };
       }
       return { ok: false, error: `不支持的平台：${platform}` };
     } catch (err) {
@@ -779,7 +855,7 @@ function registerIpc() {
   });
   ipcMain.handle('wechat-refresh-session', async (_e, payload = {}) => {
     try {
-      const r = await wechatMp.withSession(() => wechatMp.refreshSession(
+      const r = await wechatMp.refreshSession(
         payload.token,
         payload.cookie,
         payload.username,
@@ -787,8 +863,7 @@ function registerIpc() {
         payload.appid,
         payload.accounts,
         payload.currentUsername,
-      ));
-      if (r.success) wechatMp.assertAccount(r.cookies, payload.username);
+      );
       console.log(
         `[ipc] wechat-refresh-session: target=${payload.username || '(none)'} currentUsername=${r.currentUsername || ''} token=${
           r.token || ''
@@ -810,7 +885,7 @@ function registerIpc() {
   ipcMain.handle('platform-verify', async (_e, payload = {}) => {
     try {
       if (payload.platform === 'wechat') {
-        const r = await wechatMp.withSession(() => wechatMp.verifySession(payload.token, payload.cookie));
+        const r = await wechatMp.verifySession(payload.token, payload.cookie);
         return { ok: r.ok, valid: r.valid, error: r.error };
       }
       if (payload.platform === 'toutiao') return await verifyToutiao(payload.cookie);

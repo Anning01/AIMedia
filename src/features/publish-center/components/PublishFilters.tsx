@@ -27,18 +27,32 @@ export function PublishFilters({
         onChange={(e) => browser.search(e.target.value)}
       />
       {browser.tab === "pending" ? (
-        <Select
-          placeholder="全部类型"
-          value={browser.kind || undefined}
-          allowClear
-          options={[
-            { value: "article", label: "文章" },
-            { value: "sticker", label: "贴图" },
-          ]}
-          onChange={(value: string | undefined) =>
-            browser.changeKind(value || "")
-          }
-        />
+        <>
+          <Select
+            placeholder="全部类型"
+            value={browser.kind || undefined}
+            allowClear
+            options={[
+              { value: "article", label: "文章" },
+              { value: "sticker", label: "贴图" },
+            ]}
+            onChange={(value: string | undefined) =>
+              browser.changeKind(value || "")
+            }
+          />
+          <Select
+            placeholder="全部来源"
+            value={browser.source || undefined}
+            allowClear
+            options={[
+              { value: "studio", label: "创作工坊" },
+              { value: "automation", label: "自动托管" },
+            ]}
+            onChange={(value: string | undefined) =>
+              browser.changeSource(value || "")
+            }
+          />
+        </>
       ) : (
         <>
           <Select

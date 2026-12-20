@@ -33,7 +33,7 @@ export function MaterialImportDialog() {
       open={importOpen}
       onOpenChange={(open) => setImportOpen(open)}
       title="导入 txt 素材"
-      description="每篇第一行为标题，正文在下方；按分隔规则自动拆分。"
+      description="支持 UTF-8、GBK/ANSI 编码；每篇第一行为标题，正文在下方。"
       className="sm:max-w-2xl"
       footer={
         <>
@@ -59,7 +59,7 @@ export function MaterialImportDialog() {
       <div className="flex flex-wrap items-center gap-2">
         <Input
           className="w-[220px]"
-          placeholder="素材组名称（可留空）"
+          placeholder="分组标题（留空用文件名）"
           aria-label="素材组名称"
           value={importName}
           onChange={(event) => setImportName(event.target.value)}
@@ -77,12 +77,17 @@ export function MaterialImportDialog() {
       <Textarea
         rows={9}
         placeholder={
-          "每篇第一行为标题，正文在下方；篇与篇之间用 --- 分隔\n\n示例：\n标题一\n这是第一篇文章正文……\n---\n标题二\n这是第二篇文章正文……"
+          "每篇第一行为标题，正文在下方；篇与篇之间用 --- / *** / === 分隔\n\n示例：\n标题一\n这是第一篇文章正文……\n---\n标题二\n这是第二篇文章正文……"
         }
         aria-label="素材文本"
         value={importText}
         onChange={(event) => setImportText(event.target.value)}
       />
+      {importText.trim() && importPreview.length === 0 && (
+        <p className="text-xs text-destructive">
+          未识别到素材，请检查文件的篇与篇之间是否有独立一行的 ---、*** 或 ===。
+        </p>
+      )}
       {importPreview.length > 0 && (
         <div className="max-h-44 overflow-y-auto rounded-lg border border-border/70 p-2">
           <div className="mb-1 text-xs font-medium text-muted-foreground">

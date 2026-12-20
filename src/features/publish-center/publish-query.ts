@@ -5,12 +5,14 @@ export function filterPending(
   items: ArticleHistoryItem[],
   query: string,
   kind: string,
+  source: string,
 ) {
   const keyword = query.trim().toLocaleLowerCase();
   return [...items]
     .filter(
       (item) =>
         (!kind || (item.kind || "article") === kind) &&
+        (!source || (item.source || "studio") === source) &&
         (!keyword ||
           [
             item.title,

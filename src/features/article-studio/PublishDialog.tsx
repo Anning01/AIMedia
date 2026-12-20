@@ -24,12 +24,12 @@ export function PublishDialog() {
 
   return (
     <Modal
-      title={pushPlatform === "公众号" || pushMode === "draft" ? "推送草稿" : "发布内容"}
+      title={pushMode === "draft" ? "推送草稿" : "发布内容"}
       open={pushOpen}
       onCancel={() => setPushOpen(false)}
       onOk={confirmPush}
       okText={
-        pushPlatform === "公众号" || pushMode === "draft"
+        pushMode === "draft"
           ? "推送到草稿箱"
           : contentType === "sticker"
             ? "发布贴图"
@@ -55,8 +55,7 @@ export function PublishDialog() {
         onChange={(v) => {
           setPushPlatform(v);
           setPushAccountId("");
-          if (v === "公众号") setPushMode("draft");
-          else if (v === "小红书") setPushMode("publish");
+          if (v === "小红书") setPushMode("publish");
         }}
         options={
           contentType === "sticker"
@@ -99,7 +98,7 @@ export function PublishDialog() {
         return (
           <>
             <div className="form-label" style={{ marginTop: 12 }}>
-              公众号子账号（推送草稿前自动切换并续期）
+              公众号子账号（发布前自动切换并续期）
             </div>
             <Select
               style={{ width: "100%" }}
@@ -117,9 +116,6 @@ export function PublishDialog() {
           </>
         );
       })()}
-      {pushPlatform === "公众号" ? (
-        <p className="mt-4 text-xs text-muted-foreground">仅推送到公众号草稿箱，正式发布请在公众号后台完成。</p>
-      ) : <>
       <div className="form-label" style={{ marginTop: 12 }}>
         方式
       </div>
@@ -140,7 +136,6 @@ export function PublishDialog() {
               ]
         }
       />
-      </>}
     </Modal>
   );
 }

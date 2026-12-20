@@ -146,7 +146,7 @@
   width: 150px;
 }
 .publish-actions-column {
-  width: 190px;
+  width: 250px;
 }
 .publish-title {
   display: flex;
@@ -165,6 +165,12 @@
   color: #596579;
   flex-shrink: 0;
   margin-top: 2px;
+}
+.publish-source {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
 }
 .publish-date,
 .publish-account {

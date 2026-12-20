@@ -15,8 +15,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   HOT_PAGE_SIZE,
   IMG_PAGE_SIZE,
-  PAGE_SIZE,
-  WECHAT_PLATFORM,
   isResourceTab,
   type ResourceTab,
 } from "./model";
@@ -44,12 +42,7 @@ export function useResourceLibrary({
   const [hotPage, setHotPage] = useState(1);
   const [hotCategory, setHotCategory] = useState("");
   const [hotLoading, setHotLoading] = useState(false);
-
-  const [wxList, setWxList] = useState<ResourceArticle[]>([]);
-  const [wxTotal, setWxTotal] = useState(0);
-  const [wxPage, setWxPage] = useState(1);
-  const [wxCategory, setWxCategory] = useState("");
-  const [wxLoading, setWxLoading] = useState(false);
+  const hotCache = useRef(new Map<string, { list: ResourceArticle[]; total: number; at: number }>());
 
   const [imgList, setImgList] = useState<ResourceImageItem[]>([]);
   const [imgTotal, setImgTotal] = useState(0);
@@ -58,11 +51,12 @@ export function useResourceLibrary({
   const [imgQ, setImgQ] = useState("");
   const [imgLoading, setImgLoading] = useState(false);
   const [imageTags, setImageTags] = useState<ImageTagItem[]>([]);
+  const imageTagsLoaded = useRef(false);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [libRefreshKey, setLibRefreshKey] = useState(0);
   const [matRefreshKey, setMatRefreshKey] = useState(0);
 
-  const requests = useRef({ hot: 0, wechat: 0, images: 0 });
+  const requests = useRef({ hot: 0, images: 0 });
   const loadCategories = async () => {
     try {
       const r = await fetchCategories();
@@ -77,17 +71,25 @@ export function useResourceLibrary({
   };
 
   const loadHot = async (page = 1, category = hotCategory) => {
+    const cacheKey = `${category || ""}|${page}`;
+    const cached = hotCache.current.get(cacheKey);
+    if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
+      setHotList(cached.list);
+      setHotTotal(cached.total);
+      setHotPage(page);
+      return;
+    }
     const request = ++requests.current.hot;
     setHotLoading(true);
     setBaseError("");
     try {
-      const todayStart = new Date(
-        new Date().setHours(0, 0, 0, 0),
+      const weekStart = new Date(
+        Date.now() - 7 * 24 * 60 * 60 * 1000,
       ).toISOString();
       const r = await fetchArticles({
         source_type: "newsnow",
         classified: true,
-        after: todayStart,
+        after: weekStart,
         category: category || undefined,
         page,
         page_size: HOT_PAGE_SIZE,
@@ -96,35 +98,16 @@ export function useResourceLibrary({
       setHotList(r.data || []);
       setHotTotal(r.meta?.total || 0);
       setHotPage(page);
+      hotCache.current.set(cacheKey, {
+        list: r.data || [],
+        total: r.meta?.total || 0,
+        at: Date.now(),
+      });
     } catch {
       if (request !== requests.current.hot) return;
       setBaseError("今日热点加载失败，请检查资源库服务地址");
     } finally {
       if (request === requests.current.hot) setHotLoading(false);
-    }
-  };
-
-  const loadWx = async (page = 1, category = wxCategory) => {
-    const request = ++requests.current.wechat;
-    setWxLoading(true);
-    setBaseError("");
-    try {
-      const r = await fetchArticles({
-        platform: WECHAT_PLATFORM,
-        classified: true,
-        category: category || undefined,
-        page,
-        page_size: PAGE_SIZE,
-      });
-      if (request !== requests.current.wechat) return;
-      setWxList(r.data || []);
-      setWxTotal(r.meta?.total || 0);
-      setWxPage(page);
-    } catch {
-      if (request !== requests.current.wechat) return;
-      setBaseError("微信爆文加载失败，请检查资源库服务地址");
-    } finally {
-      if (request === requests.current.wechat) setWxLoading(false);
     }
   };
 
@@ -144,9 +127,12 @@ export function useResourceLibrary({
       setImgList(r.data || []);
       setImgTotal(r.meta?.total || 0);
       setImgPage(page);
-      const [tags] = await Promise.all([fetchImageTags(true)]);
-      if (request !== requests.current.images) return;
-      setImageTags(tags.data || []);
+      if (!imageTagsLoaded.current) {
+        const tags = await fetchImageTags(true);
+        if (request !== requests.current.images) return;
+        setImageTags(tags.data || []);
+        imageTagsLoaded.current = true;
+      }
     } catch {
       if (request !== requests.current.images) return;
       setBaseError("图片素材加载失败，请检查资源库服务地址");
@@ -159,7 +145,6 @@ export function useResourceLibrary({
     if (!active) return;
     void loadCategories();
     if (tab === "hot") void loadHot(hotPage, hotCategory);
-    else if (tab === "wechat") void loadWx(wxPage, wxCategory);
     else if (tab === "images") void loadImages(imgPage);
     else if (tab === "library") setLibRefreshKey((v) => v + 1);
   }, [active]);
@@ -167,9 +152,12 @@ export function useResourceLibrary({
   const selectTab = (value: string) => {
     if (!isResourceTab(value) || value === tab) return;
     setTab(value);
-    if (value === "hot") void loadHot(hotPage, hotCategory);
-    else if (value === "wechat") void loadWx(wxPage, wxCategory);
-    else if (value === "images") void loadImages(imgPage);
+    if (value === "hot") {
+      // 已加载过则直接复用，避免每次切 Tab 重复请求
+      if (!hotList.length) void loadHot(hotPage, hotCategory);
+    } else if (value === "images") {
+      if (!imgList.length) void loadImages(imgPage);
+    }
     else if (value === "library") setLibRefreshKey((v) => v + 1);
   };
 
@@ -191,8 +179,10 @@ export function useResourceLibrary({
   };
 
   const refresh = () => {
-    if (tab === "hot") void loadHot(hotPage, hotCategory);
-    else if (tab === "wechat") void loadWx(wxPage, wxCategory);
+    if (tab === "hot") {
+      hotCache.current.clear();
+      void loadHot(hotPage, hotCategory);
+    }
     else if (tab === "images") void loadImages(imgPage);
     else if (tab === "library") setLibRefreshKey((k) => k + 1);
     else setMatRefreshKey((k) => k + 1);
@@ -215,25 +205,18 @@ export function useResourceLibrary({
     tab,
     selectTab,
     loadHot,
-    loadWx,
     loadImages,
     setLibRefreshKey,
     matRefreshKey,
     refresh,
     categories,
     hotTotal,
-    wxTotal,
     hotCategory,
     setHotCategory,
     hotLoading,
     hotList,
     handleGenerate,
     hotPage,
-    wxCategory,
-    setWxCategory,
-    wxLoading,
-    wxList,
-    wxPage,
     imgTag,
     imageTags,
     setImgTag,

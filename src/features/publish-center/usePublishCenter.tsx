@@ -1,4 +1,3 @@
-import { saveToDraftOnly } from "@/utils/publishPolicy";
 import { Modal, message } from "@/components/shared/controls";
 import { ARTICLE_TEMPLATES } from "@/data/articleTemplates";
 import type { ArticleHistoryItem, QueueItem } from "@/data/localStore";
@@ -22,12 +21,18 @@ import { wechatClaimConfig } from "@/utils/wechatClaim";
 import { useEffect, useMemo, useState } from "react";
 import { stripTitleDup } from "./model";
 
-export function usePublishCenter({ active = true }: { active?: boolean }) {
+export function usePublishCenter({
+  active = true,
+  onEditArticle,
+}: {
+  active?: boolean;
+  onEditArticle?: (item: ArticleHistoryItem) => void;
+}) {
   const [pubOpen, setPubOpen] = useState(false);
   const [pubItem, setPubItem] = useState<QueueItem | null>(null);
   const [pubPlatform, setPubPlatform] = useState("公众号");
   const [pubAccountId, setPubAccountId] = useState("");
-  const [pubMode, setPubMode] = useState<"publish" | "draft">("draft");
+  const [pubMode, setPubMode] = useState<"publish" | "draft">("publish");
   const [pubLoading, setPubLoading] = useState(false);
   const [pubWechatUsername, setPubWechatUsername] = useState("");
   const [detailItem, setDetailItem] = useState<QueueItem | null>(null);
@@ -43,16 +48,18 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
   const queue = useMemo(listQueue, [tick]);
   const accounts = useMemo(listAccounts, [tick]);
   const historyArticles = useMemo(loadArticleHistory, [tick]);
-  // 待发布只展示「生成记录」中未发布的文章
-  const pendingArticles = historyArticles.filter((h) => h.status === "待发布");
+  // 尚未进入平台草稿箱或发布成功的内容都保留为可编辑待发布项。
+  const pendingArticles = historyArticles.filter(
+    (h) => h.status !== "已发布" && h.status !== "已存草稿",
+  );
   const history = queue.filter(
     (q) =>
       q.status === "已发布" || q.status === "失败" || q.status === "已存草稿",
   );
+  const editPending = (item: ArticleHistoryItem) => onEditArticle?.(item);
   const retry = (item: QueueItem) => {
     openPlatformPublish(item);
     setPubPlatform(item.platform);
-    setPubMode(item.platform === "公众号" ? "draft" : "publish");
     const account = accounts.find(
       (account) =>
         account.platform === item.platform &&
@@ -94,12 +101,14 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
     const tpl =
       ARTICLE_TEMPLATES.find((t) => t.id === h.templateId) ||
       ARTICLE_TEMPLATES[0];
-    const html = buildInlineHtml(
-      (h.blocks || []) as unknown as Parameters<typeof buildInlineHtml>[0],
-      tpl,
-      tpl.accent,
-      {},
-    );
+    const html =
+      h.html ||
+      buildInlineHtml(
+        (h.blocks || []) as unknown as Parameters<typeof buildInlineHtml>[0],
+        tpl,
+        tpl.accent,
+        {},
+      );
     const text = (h.blocks || [])
       .map((b) => (b.text ? b.text : b.items ? b.items.join("\n") : ""))
       .filter(Boolean)
@@ -124,6 +133,7 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
       account: "",
       title: h.title,
       status: "待发布",
+      coverImageUrl: h.coverImageUrl,
       createdAt: h.time,
     });
   };
@@ -133,7 +143,7 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
     setPubPlatform("公众号");
     setPubAccountId("");
     setPubWechatUsername("");
-    setPubMode("draft");
+    setPubMode("publish");
     setPubOpen(true);
   };
 
@@ -180,6 +190,7 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
       pubItem.title,
     );
     const coverMatch = html.match(/<img[^>]+src="([^"]+)"/);
+    const coverImageUrl = pubItem.coverImageUrl || coverMatch?.[1];
     const plainLines = String(html)
       .replace(/<[^>]+>/g, "\n")
       .split("\n")
@@ -287,11 +298,9 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
         content: html,
         sections0: "",
         composeInfo: "",
-        coverImageUrl: coverMatch?.[1] || undefined,
-        saveDraftOnly: saveToDraftOnly(pubPlatform, pubMode),
+        coverImageUrl: coverImageUrl || undefined,
+        saveDraftOnly: pubMode === "draft",
         wechatUsername: wechatTarget || undefined,
-        wechatAccounts: account.wechatAccounts,
-        currentUsername: account.currentUsername,
         claimExclusive: account.claimExclusive,
         contentDeclaration: account.contentDeclaration,
         bjhTtv: account.bjhTtv,
@@ -325,14 +334,14 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
           ...pubItem,
           platform: account.platform,
           account: pubAccountName,
-          status: saveToDraftOnly(pubPlatform, pubMode) ? "已存草稿" : "已发布",
+          status: pubMode === "draft" ? "已存草稿" : "已发布",
           error: undefined,
         });
         updateResult(
           pubItem.title,
-          saveToDraftOnly(pubPlatform, pubMode) ? "已存草稿" : "已发布",
+          pubMode === "draft" ? "已存草稿" : "已发布",
         );
-        if (!saveToDraftOnly(pubPlatform, pubMode)) {
+        if (pubMode === "publish") {
           try {
             addUsage("发布");
           } catch {
@@ -340,7 +349,7 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
           }
         }
         messageApi.success(
-          saveToDraftOnly(pubPlatform, pubMode)
+          pubMode === "draft"
             ? "已保存到平台草稿箱"
             : `发布成功（${r.method || "publish"}）`,
         );
@@ -380,6 +389,7 @@ export function usePublishCenter({ active = true }: { active?: boolean }) {
     history,
     queue,
     publishFromHistory,
+    editPending,
     refresh,
     messageApi,
     retry,

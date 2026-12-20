@@ -12,7 +12,6 @@ export default function TaskCenter({ active = true }: { active?: boolean }) {
   const {
     contextHolder,
     tasks,
-    openCreate,
     setCreateOpen,
     columns,
     editingTask,
@@ -22,6 +21,7 @@ export default function TaskCenter({ active = true }: { active?: boolean }) {
     saveTask,
     accounts,
     sourceOptions,
+    skillOptions,
     categories,
     openPreview,
     previewOpen,
@@ -47,7 +47,7 @@ export default function TaskCenter({ active = true }: { active?: boolean }) {
         <Button
           type="primary"
           icon={<PlusOutlined />}
-          onClick={openCreate}
+          onClick={() => setCreateOpen(true)}
         >
           新建任务
         </Button>
@@ -55,12 +55,7 @@ export default function TaskCenter({ active = true }: { active?: boolean }) {
 
       {tasks.length > 0 && <TaskStats tasks={tasks} />}
 
-      <TaskList
-        tasks={tasks}
-        setCreateOpen={setCreateOpen}
-        openCreate={openCreate}
-        columns={columns}
-      />
+      <TaskList tasks={tasks} setCreateOpen={setCreateOpen} columns={columns} />
 
       <TaskEditor
         editingTask={editingTask}
@@ -70,6 +65,7 @@ export default function TaskCenter({ active = true }: { active?: boolean }) {
         saveTask={saveTask}
         accounts={accounts}
         sourceOptions={sourceOptions}
+        skillOptions={skillOptions}
         categories={categories}
         openPreview={openPreview}
       />

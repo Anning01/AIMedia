@@ -3,11 +3,10 @@ import {
   FireOutlined,
   FolderOpenOutlined,
   PictureOutlined,
-  ThunderboltOutlined,
 } from "@/components/shared/icons";
 import type { ComponentType, SVGProps } from "react";
 
-export type ResourceTab = "hot" | "wechat" | "materials" | "images" | "library";
+export type ResourceTab = "hot" | "materials" | "images" | "library";
 
 export interface ResourceTabMeta {
   value: ResourceTab;
@@ -17,8 +16,7 @@ export interface ResourceTabMeta {
 
 /** 标签的唯一数据源：标签栏与面板顺序都取自这里。 */
 export const RESOURCE_TABS: ResourceTabMeta[] = [
-  { value: "hot", label: "今日热点", Icon: FireOutlined },
-  { value: "wechat", label: "微信爆文", Icon: ThunderboltOutlined },
+  { value: "hot", label: "近7天热点", Icon: FireOutlined },
   { value: "materials", label: "我的素材", Icon: FileTextOutlined },
   { value: "images", label: "图片素材", Icon: PictureOutlined },
   { value: "library", label: "我的图库", Icon: FolderOpenOutlined },
@@ -29,13 +27,12 @@ export const RESOURCE_TAB_ORDER = RESOURCE_TABS.map((item) => item.value);
 export function isResourceTab(value: string): value is ResourceTab {
   return RESOURCE_TAB_ORDER.includes(value as ResourceTab);
 }
-export const WECHAT_PLATFORM = "微信24小时热榜";
-
 export const PAGE_SIZE = 10;
 
-export const HOT_PAGE_SIZE = 12;
+export const HOT_PAGE_SIZE = 10;
 
-export const IMG_PAGE_SIZE = 21;
+export const IMG_COLUMNS = 8;
+export const IMG_PAGE_SIZE = IMG_COLUMNS * 4;
 
 export const FALLBACK_IMG =
   "data:image/svg+xml;charset=utf-8," +

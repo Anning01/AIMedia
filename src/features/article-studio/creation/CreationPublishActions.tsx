@@ -45,7 +45,7 @@ export function CreationPublishActions() {
         icon={<PaperPlaneIcon />}
         onClick={() => openPushModal("publish")}
       >
-        其他平台发布
+        发布内容
       </Button>
     </div>
   );

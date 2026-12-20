@@ -4,7 +4,7 @@ import {
   listAssets,
   nowIso,
   removeAssets,
-  saveAsset,
+  saveAssets,
   uid,
   updateAsset,
 } from "@/data/localStore";
@@ -98,7 +98,7 @@ export function useImageLibrary({
 
   const pickImages = async () => {
     if (window.wangaohui?.selectImages) {
-      const r = await window.wangaohui.selectImages({ max: 9 });
+      const r = await window.wangaohui.selectImages({ max: 100 });
       if (r.ok && r.images?.length) {
         setUploadPending(r.images);
         setUploadTags("");
@@ -112,7 +112,7 @@ export function useImageLibrary({
     input.accept = "image/*";
     input.multiple = true;
     input.onchange = () => {
-      const files = Array.from(input.files || []).slice(0, 9);
+      const files = Array.from(input.files || []).slice(0, 100);
       if (!files.length) return;
       const readers = files.map(
         (file) =>
@@ -141,6 +141,7 @@ export function useImageLibrary({
       messageApi.warning("请填写至少一个标签");
       return;
     }
+    const pendingAssets: AssetItem[] = [];
     for (const img of uploadPending) {
       let src = img.dataUrl;
       try {
@@ -148,7 +149,7 @@ export function useImageLibrary({
       } catch {
         /* 落盘失败时保留原图，避免上传丢失 */
       }
-      saveAsset({
+      pendingAssets.push({
         id: uid("asset"),
         kind: "图片",
         name: img.name,
@@ -156,6 +157,14 @@ export function useImageLibrary({
         tags,
         createdAt: nowIso(),
       });
+    }
+    try {
+      saveAssets(pendingAssets);
+    } catch (error) {
+      messageApi.error(
+        error instanceof Error ? error.message : "图片保存失败，请重试",
+      );
+      return;
     }
     setUploadPending(null);
     setUploadTags("");

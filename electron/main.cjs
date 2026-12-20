@@ -2,6 +2,7 @@ const { app, BrowserWindow, screen, shell, Tray, Menu, nativeImage } = require('
 const path = require('path');
 const { registerIpc } = require('./ipc.cjs');
 const { initAutoUpdater } = require('./autoUpdater.cjs');
+const skillManager = require('./skill-manager.cjs');
 const images = require('./images.cjs');
 
 registerIpc();
@@ -96,12 +97,14 @@ function createWindow() {
 
 app.whenReady().then(() => {
   images.init();
+  skillManager.startSkillUpdater();
   createWindow();
   createTray();
   const win = BrowserWindow.getAllWindows()[0];
   if (win) {
     initAutoUpdater(win, {
-      getReleaseUrl: () => 'https://github.com/Anning01/AIMedia/releases',
+      getReleaseUrl: () =>
+        'https://gitee.com/gongdnq/ten-thousand-manuscripts-hub/releases/latest',
     });
   }
   app.on('activate', () => {

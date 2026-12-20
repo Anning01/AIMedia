@@ -3,6 +3,7 @@ import {
   ChevronRightOutlined,
   DatabaseOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   QuestionCircleOutlined,
   ScheduleOutlined,
   SendOutlined,
@@ -28,6 +29,7 @@ export type PageKey =
   | "publish"
   | "task"
   | "ai"
+  | "skills"
   | "help";
 
 /** 分组导航：内容生产（取材 → 成稿）/ 发布运营（账号 → 发布 → 托管）/ 系统。 */
@@ -54,6 +56,7 @@ const NAV_GROUPS: {
     label: "系统",
     items: [
       { key: "ai", label: "AI 配置", icon: <SettingOutlined /> },
+      { key: "skills", label: "Skill 管理", icon: <FolderOpenOutlined /> },
       { key: "help", label: "使用帮助", icon: <QuestionCircleOutlined /> },
     ],
   },
@@ -62,7 +65,7 @@ const NAV_GROUPS: {
 const TITLES: Record<PageKey, { title: string; desc: string }> = {
   resource: {
     title: "资源管理",
-    desc: "今日热点、微信爆文与图片素材，持续更新",
+    desc: "近7天热点与图片素材，持续更新",
   },
   accounts: {
     title: "账号中心",
@@ -70,10 +73,14 @@ const TITLES: Record<PageKey, { title: string; desc: string }> = {
   },
   article: { title: "创作工坊", desc: "AI 生成爆款文章，一键套用排版模板" },
   publish: { title: "内容发布", desc: "多平台账号管理与一键发布" },
-  task: { title: "自动托管", desc: "定时批量创作，公众号推送草稿箱" },
+  task: { title: "自动托管", desc: "定时批量生产与自动发布" },
   ai: {
     title: "AI 配置",
     desc: "手动配置文本模型，或使用一键授权",
+  },
+  skills: {
+    title: "Skill 管理",
+    desc: "安装、更新和管理写作与公众号排版 Skill",
   },
   help: { title: "使用帮助", desc: "常见问题，点开即可查看" },
 };

@@ -18,7 +18,7 @@ export function ImageUploadDialog() {
         if (!open) setUploadPending(null);
       }}
       title={`填写标签 · ${uploadPending?.length || 0} 张图片`}
-      description="标签必填，用于图库分类与筛选。"
+      description="标签必填，用于图库分类与筛选；单次最多可上传 100 张。"
       footer={
         <>
           <Button variant="secondary" onClick={() => setUploadPending(null)}>

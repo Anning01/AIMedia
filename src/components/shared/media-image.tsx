@@ -11,16 +11,23 @@ const PreviewGroupContext = React.createContext<PreviewGroupValue | null>(null);
 
 /** 图片预览分组：组内图片可在同一个灯箱里左右切换。 */
 export function MediaImageGroup({ children }: { children: React.ReactNode }) {
+  const itemsRef = React.useRef(new Map<string, LightboxItem>());
   const [images, setImages] = React.useState<LightboxItem[]>([]);
   const [activeId, setActiveId] = React.useState<string | null>(null);
   const register = React.useCallback((item: LightboxItem) => {
-    setImages((list) => [...list.filter((one) => one.id !== item.id), item]);
-    return () =>
-      setImages((list) => list.filter((one) => one.id !== item.id));
+    itemsRef.current.set(item.id, item);
+    return () => {
+      itemsRef.current.delete(item.id);
+    };
+  }, []);
+  const open = React.useCallback((id: string) => {
+    // 打开预览时才一次性生成图片列表，避免每张图注册都触发重渲染
+    setImages(Array.from(itemsRef.current.values()));
+    setActiveId(id);
   }, []);
   const value = React.useMemo(
-    () => ({ register, open: setActiveId }),
-    [register],
+    () => ({ register, open }),
+    [register, open],
   );
   return (
     <PreviewGroupContext.Provider value={value}>
@@ -89,6 +96,7 @@ export function MediaImage({
         src={shownSrc}
         alt={alt}
         loading={loading}
+        decoding="async"
         referrerPolicy={referrerPolicy}
         role={preview ? "button" : undefined}
         tabIndex={preview ? 0 : undefined}
